@@ -12,7 +12,7 @@
 
 ## 폴더 구조
 
-현재는 정적 대시보드, 진행 상태와 설계 문서를 유지한다. 아래 후속 단계 경로는 책임 범위를 보여 주며 각 단계에서 필요한 시점에 생성한다.
+정적 대시보드, 설계 문서와 Phase 1 표본 검증 도구를 유지한다. 후속 경로는 승인된 단계에서 필요한 시점에 생성한다.
 
 ```text
 krx-alpha-engine/
@@ -20,10 +20,11 @@ krx-alpha-engine/
 ├── README.md
 ├── docs/                       # 요구사항·로드맵·데이터·검증 기준
 ├── data/
-│   └── project_status.json     # 공개 가능한 단계 상태와 근거
-├── config/                     # 후속 · 비밀 값 없는 설정과 명세
+│   ├── project_status.json     # 공개 가능한 단계 상태와 근거
+│   └── data_source_status.json # 공급처별 공개 검증 상태
+├── config/                     # 공개 수집 설정과 표본
 ├── src/krx_alpha/
-│   ├── ingestion/              # 후속 · 제공처별 읽기 전용 수집
+│   ├── ingestion/              # 제공처별 읽기 전용 수집
 │   ├── storage/                # 후속 · 스키마, 적재 및 품질 검사
 │   ├── features/               # 후속 · 시점이 명시된 공통 특징
 │   ├── engines/
@@ -32,14 +33,30 @@ krx-alpha-engine/
 │   ├── backtest/               # 후속 · 체결, 비용, 시간 분할, 평가
 │   ├── reporting/              # 후속 · 검증 요약 및 추천 출력
 │   └── execution/              # 승인 후 · 모의운용과 주문 연결
-├── scripts/                    # 후속 · 배치 실행 및 재현
-└── tests/                      # 후속 · 시점·데이터 계약·엔진·통합 검증
+├── scripts/                    # 표본 조회, 검증 및 재개
+└── tests/                      # 공급처 모의 응답과 대시보드 회귀 검증
 ```
 
 API 키·계좌 식별자와 시장 원천 데이터는 저장소 밖에서 관리한다. 공급처 약관을 확인한 범위에서만 데이터를 보관하고 배포한다.
 
 ## 대시보드 실행
 
-저장소 루트에서 `python3 -m http.server 8000`으로 열고 브라우저에서 `http://localhost:8000/`에 접속한다. GitHub Pages를 게시할 경우 **Settings → Pages → Deploy from a branch → main / (root)** 를 사용한다.
+대시보드는 [GitHub Pages](https://stockrec85.github.io/krx-alpha-engine/)에서 볼 수 있다. 로컬에서 직접 열려면 `index.html`과 공개 `data/*.json` 두 개만 별도 폴더에 같은 구조로 복사하고, 그 폴더에서 `python -m http.server 8000 --bind 127.0.0.1`을 실행한 뒤 `http://localhost:8000/`을 연다.
 
 공용 진행률은 [프로젝트 상태 JSON](data/project_status.json)에서 근거가 기록된 완료 단계를 집계한다. 기존 수동 체크와 초기화는 현재 브라우저의 개인 기록으로 작동한다. 공용 진행률을 읽으려면 HTTP로 실행한다. JSON 요청에 실패하면 공용 진행률은 조회 불가로 표시되며 다른 화면과 수동 체크는 사용할 수 있다.
+
+## Phase 1 · 데이터 확보 검증
+
+- [Phase 1 보고서](docs/PHASE1_REPORT.md)
+- [Windows·Python 3.12 설치와 API 설정](docs/API_SETUP_GUIDE.md)
+- [공급처 비교 및 예상 시간](docs/DATA_SOURCE_COMPARISON.md)
+- [데이터 수집 현황 JSON](data/data_source_status.json)
+
+이번 단계는 공급처별 읽기 전용 수집기, 표본 검증 스크립트, 단위·브라우저 테스트를 제공한다. 수집 범위는 [표본 설정](config/data_sources.yaml)을 따른다. 실제 API 실측, 문서 확인, 모의 테스트를 기록에서 구별한다.
+
+```powershell
+.\venv\Scripts\python.exe -m pytest -q
+.\venv\Scripts\python.exe scripts/verify_data_sources.py --provider all --symbol 005930
+```
+
+수집 표본과 자격증명은 개인 PC에서만 관리한다. 로컬 사이트를 확인할 때는 브라우저 테스트의 임시 서버나 [GitHub Pages](https://stockrec85.github.io/krx-alpha-engine/)를 사용한다.

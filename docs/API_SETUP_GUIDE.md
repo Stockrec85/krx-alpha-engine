@@ -1,0 +1,56 @@
+# Phase 1 데이터 공급처 설정
+
+## Windows · Python 3.12 · VS Code
+
+작업 대상으로 승인된 저장소는 `Stockrec85/krx-alpha-engine`이다. 아래 작업은 PowerShell에서 실행한다. 기존 경로가 있다면 원격 주소와 작업 트리를 확인한 뒤 사용한다. 기존 KRX Backtest v10 경로는 사용하지 않는다.
+
+```powershell
+if (!(Test-Path 'D:\coding\KRX_Alpha_Engine')) {
+    git clone https://github.com/Stockrec85/krx-alpha-engine.git D:\coding\KRX_Alpha_Engine
+}
+Set-Location D:\coding\KRX_Alpha_Engine
+git remote -v
+git status --short
+py -3.12 --version
+if (Test-Path .\venv\Scripts\python.exe) {
+    .\venv\Scripts\python.exe --version
+} else {
+    py -3.12 -m venv venv
+}
+.\venv\Scripts\python.exe -m pip install -e ".[test]"
+.\venv\Scripts\python.exe -m pip check
+.\venv\Scripts\python.exe -m playwright install chromium
+code .
+```
+
+기존 venv가 Python 3.12가 아니거나 다른 프로젝트 전용이면 별도 venv를 만들고 VS Code **Python: Select Interpreter**에서 그 실행 파일을 선택한다. 활성화 스크립트 없이 위처럼 venv의 Python을 직접 호출할 수 있다. 작업 에이전트에서는 Cloud Linux와 Python 3.12를 사용했다. 사용자 Windows의 D 드라이브, venv, VS Code 설치 상태는 여기서 확인할 수 없다.
+
+## 인증과 제공처
+
+`if (!(Test-Path .env)) { Copy-Item .env.example .env }`를 실행하고, 본인 PC의 `.env`에 발급 정보를 적거나 프로세스 환경변수로 제공한다. 기존 `.env` 파일은 그대로 사용한다. 현재 브로커 환경을 `--broker-env paper|live`로 지정한다. 해당 환경에서 발급된 키를 사용하며, 환경별 검증은 키를 교체해 따로 실행한다.
+
+| 공급처 | 로컬 변수 | 인증 준비와 제약 |
+| --- | --- | --- |
+| PyKRX | `KRX_ID`, `KRX_PW` | KRX 정보데이터시스템 계정. PyKRX 1.2.10 기준으로 인증하며 실패하면 해당 공급처를 멈춘다. [KRX 정보데이터시스템](https://data.krx.co.kr/) |
+| KIS | `KIS_APP_KEY`, `KIS_APP_SECRET` | 서비스 신청 및 환경에 맞는 앱키. OAuth 토큰은 프로세스 메모리에서만 사용한다. 역사 분봉 예제는 실전 환경이다. [KIS 개발자센터](https://apiportal.koreainvestment.com/about-howto) |
+| 키움 REST | `KIWOOM_APP_KEY`, `KIWOOM_APP_SECRET` | 금융사 계좌와 서비스 신청, 필요 시 포털에 실행 IP 등록. REST는 Python으로 호출할 수 있다. Open API+의 Windows OCX·로그인 환경은 별도로 확인한다. [키움 REST 이용 안내](https://openapi.kiwoom.com/intro) |
+| OpenDART | `DART_API_KEY` | 금융감독원 인증키. 고유번호·공시·재무 읽기에 사용한다. [인증키 신청](https://opendart.fss.or.kr/uss/umt/EgovMberInsertView.do) |
+
+API 키, 계좌번호, 암호, 토큰, 개별 종목의 원천 시세를 GitHub나 채팅으로 보내지 않는다. 실행기는 거래 주문 엔드포인트나 계좌번호를 사용하지 않는다. 검증 도구는 설정한 로컬 요청 간격과 제한된 재시도를 적용한다. 동일 계정으로 수집기 여러 개를 병렬 실행하지 않는다.
+
+## 실행 예시
+
+```powershell
+.\venv\Scripts\python.exe -m pytest -q
+.\venv\Scripts\python.exe scripts/verify_data_sources.py --provider all --symbol 005930
+.\venv\Scripts\python.exe scripts/verify_data_sources.py --provider kis --broker-env live --symbol 005930 --kis-date 2026-10-30
+.\venv\Scripts\python.exe scripts/verify_data_sources.py --provider kiwoom --broker-env live --symbol 005930
+```
+
+`--symbol`을 반복해 사전 정의된 표본 일부를 선택할 수 있다. 생략하면 10종목을 대상으로 한다. `--as-of YYYY-MM-DD`는 작업 키와 샘플 계획의 기준일이다. 날짜를 받지 않는 최신 키움 차트와 장중 수급을 과거 날짜로 되돌리는 옵션은 아니다. 키움 분봉은 반환 시각을 확인하고, KIS의 날짜 탐색은 `--kis-date`에 독립적으로 확인한 과거 거래일을 추가해 경계를 좁힌다. `--regular-session-date`로 거래소 달력과 종목 거래 상태가 확인된 온전한 정규장만 누락 검사한다. 단축장·정지·유동성 결측을 정상 거래일로 지정하지 않는다.
+
+KIS 봉 시각의 시작·종료 표기를 실측한 뒤에만 `--kis-minute-label start|end`를 사용한다. 기본 `unknown`에서는 원본 시각을 저장하고 5분봉 비교에서 제외한다. 키움은 공식 가이드에서 시작 시각이 명시됐다.
+
+동일 공급처, 계정 환경, 기준일과 작업 키로 재실행하면 성공한 단위를 재사용하고 실패·중단된 단위를 다시 실행한다. 이전 날짜에 실행한 당일분봉은 다음 날 해당 당일 TR로 복구할 수 없으므로 실전 과거분봉에 날짜를 지정한다. 현재 세션이 끝나기 전 조회한 작업을 다시 확인할 때는 `--refresh`를 사용한다. SQLite와 요약 리포트는 기본적으로 Windows의 `%LOCALAPPDATA%\KRX_Alpha_Engine`에 저장된다. `--private-dir`로 저장소 밖의 사용자 전용 폴더를 지정할 수 있다. 인증·일부 공급처 차단은 종료 코드 2, 수동 중단은 130이다. 종료 코드 0은 공급처가 적어도 한 작업 결과를 반환하고 실패 항목이 없었다는 뜻이며, 핵심 데이터의 기간·품질을 통과했다는 증빙은 별도로 검토한다.
+
+게시용 JSON은 운영자가 승인한 집계만 수동으로 갱신한다. 로컬 리포트에 포함된 표본 상세와 데이터베이스를 게시 폴더로 복사하지 않는다. 브라우저 회귀 테스트의 로컬 서버는 HTML과 공개 JSON만 임시 폴더에 복사해 제공한다.

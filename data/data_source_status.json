@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "as_of": "2026-12-02",
+  "providers": [
+    {
+      "id": "pykrx",
+      "name": "PyKRX 1.2.10",
+      "documented": {
+        "available_data": "날짜별 종목 목록, 일봉 OHLCV·거래대금, 수급, 지수, 원주가·수정주가",
+        "rate_limit": "상류 제공처의 한도 미확인. 로컬 도구는 요청 사이 1.25초 이상 간격 적용",
+        "cost": "라이브러리 사용 비용과 거래소 데이터·장기 사용 비용은 별도 확인",
+        "usage_rights": "KRX 및 NAVER 원천의 보관·재배포 권한 미확인"
+      },
+      "mock": {
+        "status": "passed",
+        "summary": "종목·일봉·수급 정규화, 로그인 실패와 요청 오류"
+      },
+      "live": {
+        "connection": "blocked",
+        "authentication": "blocked",
+        "first_date": null,
+        "last_queried_at": null,
+        "row_count": null,
+        "quality": null
+      },
+      "open_issues": [
+        "KRX 인증정보 필요",
+        "상장폐지 표본의 제공 범위 미확인"
+      ]
+    },
+    {
+      "id": "kis",
+      "name": "한국투자증권 Open API",
+      "documented": {
+        "available_data": "당일·과거 1분봉과 원주가 일봉. 공식 과거 1분봉 보관 상한은 1년",
+        "rate_limit": "당일 최대 30행/회, 과거 실전 최대 120행/회. 계정별 REST 유량 미확인",
+        "cost": "국내 시세 대량조회·저장 비용 미확인",
+        "usage_rights": "장기 보관 및 재배포 권한 미확인"
+      },
+      "mock": {
+        "status": "passed",
+        "summary": "실전·모의 제약, 페이지 커서, 응답 오류, 분봉 집계"
+      },
+      "live": {
+        "connection": "blocked",
+        "authentication": "blocked",
+        "first_date": null,
+        "last_queried_at": null,
+        "row_count": null,
+        "quality": null
+      },
+      "open_issues": [
+        "앱키·앱시크릿 필요",
+        "최초 데이터 날짜, KIS 봉 시각 기준 및 5분 집계 일치 미측정"
+      ]
+    },
+    {
+      "id": "kiwoom",
+      "name": "키움 REST API",
+      "documented": {
+        "available_data": "KRX 정규장 1·5분봉, 장중투자자별매매 차트",
+        "rate_limit": "실전 조회 계좌/토큰당 초당 5회, 모의 TR당 초당 1회 안내",
+        "cost": "거래 수수료는 HTS 기준. 데이터 비용 미확인",
+        "usage_rights": "장기 보관 및 재배포 권한 미확인"
+      },
+      "mock": {
+        "status": "passed",
+        "summary": "연속조회 헤더·봉 시작 시각·거래량 및 5분 비교 · 장중 수급 원시 시각과 수신 시각 분리"
+      },
+      "live": {
+        "connection": "blocked",
+        "authentication": "blocked",
+        "first_date": null,
+        "last_queried_at": null,
+        "row_count": null,
+        "quality": null
+      },
+      "open_issues": [
+        "앱키·시크릿 필요",
+        "보관 기간, 페이지당 행 수, 계정별 제약 미측정"
+      ]
+    },
+    {
+      "id": "kiwoom_plus",
+      "name": "키움 Open API+",
+      "documented": {
+        "available_data": "Windows OCX 기반 OPT10080 분봉. REST와 별도 제품",
+        "rate_limit": "초당 5건, 분당 100건, 시간당 1,000건 안내",
+        "cost": "거래 수수료는 영웅문4 기준. 데이터 비용 미확인",
+        "usage_rights": "장기 보관 및 재배포 권한 미확인"
+      },
+      "mock": {
+        "status": "not_run",
+        "summary": null
+      },
+      "live": {
+        "connection": "blocked",
+        "authentication": "blocked",
+        "first_date": null,
+        "last_queried_at": null,
+        "row_count": null,
+        "quality": null
+      },
+      "open_issues": [
+        "Windows OCX 설치·로그인 실측 필요",
+        "이번 수집기는 REST 사용"
+      ]
+    },
+    {
+      "id": "dart",
+      "name": "금융감독원 OpenDART",
+      "documented": {
+        "available_data": "고유번호, 공시 목록·정정, 재무제표",
+        "rate_limit": "오류 020은 일반적으로 20,000건 이상. 적용 키별 한도와 집계 주기 미확인",
+        "cost": "공식 이용약관상 원칙적으로 무료",
+        "usage_rights": "원문·가공 결과의 저장 및 재배포 조건 별도 검토"
+      },
+      "mock": {
+        "status": "passed",
+        "summary": "고유번호 ZIP, 정정 후보 보존·재무 응답·제한 오류"
+      },
+      "live": {
+        "connection": "blocked",
+        "authentication": "blocked",
+        "first_date": null,
+        "last_queried_at": null,
+        "row_count": null,
+        "quality": null
+      },
+      "open_issues": [
+        "인증키 필요",
+        "정정의 원접수번호·장중 실제 공개 시각은 목록 응답만으로 확인 불가"
+      ]
+    }
+  ]
+}

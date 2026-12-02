@@ -23,3 +23,21 @@
 2. 1분봉으로 집계한 5분봉과 공급처 5분봉을 같은 거래소·세션·시각 기준으로 비교한다. 상장폐지 종목과 과거 모집단을 복원할 수 없는 기간은 연구 범위에서 명시한다.
 3. 신규·실전·모의 계정별 한도와 백오프, 제공처별 비용·약관·장기 데이터 견적을 공식 공지나 제공처 회신으로 확인한다. 호출 한도는 계정 단위로 적용하고, 허용된 요청만 재시도한다.
 4. 독립 기간을 확보할 수 없으면 단타 검증을 보류하고, 허가된 장기 데이터 조달 또는 신규 분봉의 전향적 축적을 검토한다.
+
+## Phase 1 공개 문서 추가 확인 및 이용권
+
+| 출처 | 저장·가공·재배포 권한 확인 상태 |
+| --- | --- |
+| PyKRX (KRX·NAVER) | 라이브러리 라이선스와 원천 권한은 별개다. KRX·NAVER의 연구 목적 로컬 보관 허용 범위, 보존 기간과 원천 또는 가공 데이터 재배포 허용 여부는 각각 미확인이다. [PyKRX 라이선스 및 이용 설명](https://github.com/sharebook-kr/pykrx/blob/master/README.md) |
+| KIS Open API | 개인 계정의 접근 범위, 상업적 이용, 지속 저장과 원천·가공 재배포는 계약 확인 전 미승인으로 기록한다. [KIS 서비스 및 약관 포털](https://apiportal.koreainvestment.com/intro) |
+| 키움 REST / Open API+ | 계좌의 API 사용 등록과 장기 저장·재배포 허가는 별개다. 두 제품 각각의 시세 이용 약관과 장기 분봉 견적은 미확인이다. [REST 서비스](https://openapi.kiwoom.com/intro) · [Open API+ 서비스](https://consumer.kiwoom.com/h/customer/download/VOpenApiInfoView) |
+| OpenDART | 무료 API와 원문 또는 재가공 자료의 게시 권리를 구별한다. 출처·원문 권리와 이용 유형별 제한을 검토하고 공개 재배포 권한은 미확인으로 둔다. [OpenDART 이용약관](https://opendart.fss.or.kr/intro/terms.do) |
+
+공식 명세에서 추가로 확인한 항목이다.
+
+- KIS 당일 분봉은 실전·모의에서 사용하며 회당 최대 30행이다. 기간 일봉은 양 환경에서 회당 최대 100행이며 원주가 옵션이 있다. 과거 1분봉의 120행과 1년 상한을 초당 유량으로 사용하지 않는다. 최신 고객별 유량과 국내 대량 데이터 비용은 미확인이다. [당일 분봉 명세 예제](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/inquire_time_itemchartprice/inquire_time_itemchartprice.py) · [기간 일봉 예제](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/inquire_daily_itemchartprice/inquire_daily_itemchartprice.py)
+- 키움 `ka11080`의 응답 봉 시간은 시작 시각이다. `ka10064`에는 시·분·초가 있고 금액 기준 단위는 백만원이다. 장중 수급의 실제 거래일 또는 배포 지연이 응답에서 확인되지 않으면 신호에 사용하지 않는다. [정규장 분봉](https://openapi.kiwoom.com/m/guide/apiguide/07/ka11080) · [장중투자자별매매차트](https://openapi.kiwoom.com/m/guide/apiguide/07/ka10064)
+- 고정한 PyKRX 1.2.10의 종목별 일봉 구현은 원주가에 KRX, 수정주가에 NAVER를 사용한다. 호출 응답에서 제공하는 경우에만 거래대금을 원 단위로 기록한다. 최종 일별 수급의 문서상 안내를 장중 가용 시각으로 사용하지 않는다. [PyKRX 공식 릴리스](https://github.com/sharebook-kr/pykrx/releases) · [설치·조회 가이드](https://github.com/sharebook-kr/pykrx/blob/master/README.md)
+- OpenDART 공시 목록은 접수 날짜만 제공한다. 목록에는 정정 보고서도 요청할 수 있다. 정정 접수 번호는 모두 보존하고 원본에 대한 연결이 확인되지 않으면 NULL로 표시한다. [공시검색 명세](https://opendart.fss.or.kr/guide/detail.do?apiGrpCd=DS001&apiId=2019001) · [전체 재무제표](https://opendart.fss.or.kr/guide/detail.do?apiGrpCd=DS003&apiId=2019020)
+
+공개 대시보드에는 제공처별 요약과 승인된 집계만 넣는다. 계약 확인과 실측의 현재 상태는 [수집 현황 JSON](../data/data_source_status.json)에 기록한다.

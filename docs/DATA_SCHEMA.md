@@ -32,3 +32,19 @@ Phase 0 설계안이다. 후보 저장 계층은 비공개 원천 응답, 정규
 | `simulated_orders`, `simulated_fills` | `(run_id, order_id)`, `(run_id, order_id, fill_id)` | 신호·주문·체결 시각, 가격·수량·비용 및 미체결·부분 체결 이력 |
 
 동일 원천·자연키·내용 해시는 재적재 시 중복 삽입하지 않는다. 내용이 달라지면 새 버전을 남긴다. 실제 가용 시각과 수집 시각을 구별하고, 당시 볼 수 있었던 버전을 고른다. 실시간 재현은 실제 수신·처리 지연도 적용한다. 5분 파생봉은 KRX 세션 경계 안의 완료된 1분봉을 순서대로 집계하고 결손 구간과 무체결 구간을 구분한다. 거래소·세션·수정 주가 기준이 다른 봉은 같은 시계열에 혼합하지 않는다.
+
+## Phase 1 보완 · 장중 수급
+
+일별 확정 수급과 장중 발표·추정 수급은 다른 관측치다. `investor_flow_observations`의 논리 키는 `(source_id, subject_id, venue, segment, trade_date, window_type, provider_event_key, investor_type, quantity_kind, revision)`이다. 날짜나 이벤트 키가 미확인인 원천 행은 검역 데이터로 저장하고 키가 갖춰진 분석 테이블로 넣지 않는다.
+
+| 필드 | 계약 |
+| --- | --- |
+| `trade_date`, `source_clock`, `observed_at` | 거래일은 KST, 공급처 원시 시각과 실제 관측 시각은 따로 저장한다. 시·분·초만 있고 거래일 근거가 없으면 `observed_at`은 NULL |
+| `window_type`, `window_start`, `window_end` | 구간, 장중 누계, 일별 확정을 명시한다. 관측 시각·구간 길이·누적 초기화 경계가 규정되지 않으면 임의 확정 금지 |
+| `source_published_at`, `received_at`, `available_at` | 공급처 공개, 실제 수신, 당시 모델에서 사용 가능한 시각을 구분한다. 역사 재조회에서는 수신 시각으로 과거 가용성을 소급하지 않는다 |
+| `quantity_kind`, `source_unit`, `amount_krw`, `shares` | 매수·매도·순매수 구분, 공급처 원단위 보존. 키움 백만원 금액은 정수 KRW로 환산. 수량과 금액을 별도 필드로 관리 |
+| `is_estimate`, `supersedes`, `clock_precision`, `source_request_id`, `quality_flags` | 추정·확정, 정정 관계, 시각 정밀도, 수집 이력과 누락 원인을 기록한다. 정보가 없으면 미확인 |
+
+순차 이벤트의 중복, 기준 시각보다 늦은 관측, 비정상 시간, 단위 혼용, 음수 순매수와 잘못된 음수 체결량을 구분한다. 공급처 원시 시각만 가진 행은 사용 가능 시각이 확인될 때까지 장중 백테스트에서 제외한다.
+
+Phase 1 검증 도구의 로컬 SQLite는 표본 단위의 실행 체크포인트다. 공급처·API/패키지 버전·작업 키·수집시각과 결과를 보관한다. 가격 응답은 거래소·세션·가격 기준·봉 시각 관례를 구분하고, 실제 가용 시각과 종료 경계가 확인되기 전에는 연구용 특징을 생성하지 않는다.

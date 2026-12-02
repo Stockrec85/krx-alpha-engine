@@ -1,0 +1,37 @@
+# Conservative client settings. These are not measured provider limits.
+request_timeout_seconds: 15
+max_attempts: 3
+min_interval_seconds:
+  pykrx: 1.25
+  kis_live: 1.1
+  kis_paper: 1.1
+  kiwoom_live: 0.25
+  kiwoom_paper: 1.1
+  dart: 0.5
+max_pages:
+  kis_minutes_per_date: 18
+  kiwoom_per_symbol_and_interval: 5
+  dart_filings_per_company: 4
+sample:
+  daily_start: '2022-01-01'
+  # Use explicit past sessions with published status, not a fabricated session calendar.
+  universe_dates: ['2024-04-30', '2024-05-03']
+  close_comparison_dates: ['2024-05-03']
+  kis_probe_lookback_days: [30, 90, 180, 360, 370]
+  tickers:
+    '005930': 삼성전자
+    '000660': SK하이닉스
+    '096770': SK이노베이션
+    '068270': 셀트리온
+    '034020': 두산에너빌리티
+    '035420': NAVER
+    '089030': 테크윙
+    '089970': 브이엠
+    '347850': 디앤디파마텍
+    '220100': 퓨쳐켐
+  event_samples:
+    - {ticker: '373220', kind: listing, start: '2022-01-26', end: '2022-01-28'}
+    - {ticker: '005930', kind: suspension, start: '2018-04-27', end: '2018-05-04'}
+    - {ticker: '048260', kind: delisting, start: '2023-08-08', end: '2023-08-16'}
+  index_codes: ['1001', '2001']
+  dart_business_year: 2024
