@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "scope_phase": 0,
+  "as_of": "2026-12-02",
+  "phases": [
+    {
+      "id": 0,
+      "status": "completed",
+      "evidence": [
+        "README의 폴더 구조와 요구사항·로드맵·데이터 출처·스키마·백테스트 기준 문서 5개를 확인했다.",
+        "공개 원문별로 확인한 범위와 미확인 항목을 기록했다. 인증 API 실측은 수행하지 않았다.",
+        "Chromium 데스크톱과 모바일 크기에서 공용 진행률, 6개 탭, 수동 체크·저장·초기화, 단타·스윙 표, 벤치마킹·기대수익 계산기를 확인했다.",
+        "Chromium에서 상태 파일 404, 잘못된 JSON, 완료 근거 누락 시 공용 진행률이 조회 불가로 표시되고 기존 기능이 동작하는 것을 확인했다.",
+        "문서 내부 링크, Phase 0~15 ID와 상태 데이터 일치 여부를 검사했다."
+      ]
+    },
+    {
+      "id": 1,
+      "status": "planned"
+    },
+    {
+      "id": 2,
+      "status": "planned"
+    },
+    {
+      "id": 3,
+      "status": "planned"
+    },
+    {
+      "id": 4,
+      "status": "planned"
+    },
+    {
+      "id": 5,
+      "status": "planned"
+    },
+    {
+      "id": 6,
+      "status": "planned"
+    },
+    {
+      "id": 7,
+      "status": "planned"
+    },
+    {
+      "id": 8,
+      "status": "planned"
+    },
+    {
+      "id": 9,
+      "status": "planned"
+    },
+    {
+      "id": 10,
+      "status": "planned"
+    },
+    {
+      "id": 11,
+      "status": "planned"
+    },
+    {
+      "id": 12,
+      "status": "planned"
+    },
+    {
+      "id": 13,
+      "status": "planned"
+    },
+    {
+      "id": 14,
+      "status": "planned"
+    },
+    {
+      "id": 15,
+      "status": "planned"
+    }
+  ],
+  "open_items": [
+    {
+      "id": "minute-coverage",
+      "phase": 1,
+      "description": "KIS 및 키움에서 1·5분봉의 실제 최초 제공일과 종목별 완전성을 확인"
+    },
+    {
+      "id": "quota-and-cost",
+      "phase": 1,
+      "description": "계정별 호출량, 별도 조회·저장 비용 및 데이터 이용권을 제공처별로 확인"
+    },
+    {
+      "id": "historical-universe",
+      "phase": 1,
+      "description": "상장폐지 종목, 시장·업종 이력 및 정정 전 공시의 확보 범위를 표본 확인"
+    }
+  ]
+}
