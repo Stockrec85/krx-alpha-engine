@@ -1,6 +1,7 @@
 """Headless Chromium regression tests against an isolated local Pages-style root."""
 
 import functools
+import json
 import os
 import shutil
 import threading
@@ -77,7 +78,9 @@ def test_legacy_dashboard_and_new_source_status(browser, base_url):
     expect(card.get_by_role('heading', name='모의 응답 테스트')).to_be_visible()
     expect(card.get_by_role('heading', name='실제 API 실측')).to_be_visible()
     expect(card.get_by_text('실측', exact=True)).to_have_count(2)
-    expect(card.get_by_text('2297', exact=True)).to_be_visible()
+    status = json.loads((ROOT / 'data/data_source_status.json').read_text(encoding='utf-8'))
+    kis = next(provider for provider in status['providers'] if provider['id'] == 'kis')
+    expect(card.get_by_text(str(kis['live']['row_count']), exact=True)).to_be_visible()
     expect(page.locator('#sourceCards article').filter(has_text='키움 REST API').get_by_text('보류', exact=True)).to_have_count(2)
     assert not errors
     page.close()
