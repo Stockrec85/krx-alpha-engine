@@ -29,8 +29,10 @@ def test_missing_credentials_report_preserves_unknown_measurements(monkeypatch, 
                for result in output['providers'].values())
     assert output['comparisons'] == {}
     public = json.loads((ROOT / 'data/data_source_status.json').read_text(encoding='utf-8'))
-    assert all(source['live']['row_count'] is None for source in public['providers'])
-    assert all(source['live']['first_date'] is None for source in public['providers'])
+    blocked = [source for source in public['providers'] if source['live']['connection'] == 'blocked']
+    assert blocked
+    assert all(source['live']['row_count'] is None for source in blocked)
+    assert all(source['live']['first_date'] is None for source in blocked)
 
 
 def test_private_output_refuses_checkout(tmp_path):

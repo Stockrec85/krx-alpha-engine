@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "as_of": "2026-12-02",
+  "as_of": "2026-12-03",
   "providers": [
     {
       "id": "pykrx",
@@ -42,16 +42,17 @@
         "summary": "실전·모의 제약, 페이지 커서, 응답 오류, 분봉 집계"
       },
       "live": {
-        "connection": "blocked",
-        "authentication": "blocked",
-        "first_date": null,
-        "last_queried_at": null,
-        "row_count": null,
-        "quality": null
+        "connection": "measured",
+        "authentication": "measured",
+        "first_date": "과거 1분봉 표본 2025-11-28, 일봉 표본 2024-05-03",
+        "last_queried_at": "2026-12-03 16:26 KST",
+        "row_count": 2297,
+        "quality": "삼성전자 1분봉 2,296행·일봉 1행. 중복 및 OHLC·수량 규칙 위반 0건. 봉 시각 기준과 5분봉 비교는 미검증."
       },
       "open_issues": [
-        "앱키·앱시크릿 필요",
-        "최초 데이터 날짜, KIS 봉 시각 기준 및 5분 집계 일치 미측정"
+        "삼성전자 1종목·지정일 표본. 전체 보존 범위 및 코스닥 등 다른 종목의 커버리지는 미확인",
+        "당일과 과거 1분봉의 장 마감 구간 차이 및 KIS 봉 시각 기준 미확인",
+        "키움 5분봉 비교, 모의계좌 제약, 계정별 호출 한도·비용·이용권 미확인"
       ]
     },
     {
