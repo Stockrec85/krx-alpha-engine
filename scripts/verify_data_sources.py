@@ -19,7 +19,7 @@ from krx_alpha.ingestion.common import (
     AuthenticationFailed, Blocked, Checkpoints, CollectorError, Pace, Transport, now_utc, private_root,
 )
 from krx_alpha.ingestion.dart_collector import DartCollector
-from krx_alpha.ingestion.kis_collector import KisCollector
+from krx_alpha.ingestion.kis_collector import MINUTE_PRICE_BASIS, KisCollector
 from krx_alpha.ingestion.kiwoom_collector import KiwoomCollector
 from krx_alpha.ingestion.pykrx_collector import PykrxCollector
 from krx_alpha.ingestion.quality import (
@@ -141,6 +141,12 @@ def collect_pykrx(probe, collector, config, symbols, anchor):
     return bars, {'universe_comparison': universe_comparison}
 
 
+def kis_probe_minutes(result, convention):
+    # Earlier checkpoints labelled KIS minute responses raw without provider evidence.
+    bars = [{**row, 'price_basis': MINUTE_PRICE_BASIS} for row in result.get('bars', [])]
+    return normalize_kis_minute_labels(bars, convention)
+
+
 def collect_kis(probe, collector, config, symbols, args):
     bars = []
     past = {
@@ -152,18 +158,21 @@ def collect_kis(probe, collector, config, symbols, args):
         if args.as_of == today:
             result = probe.run(['today', ticker, str(today)], collector.minutes, ticker, today,
                                today=True, max_pages=config['max_pages']['kis_minutes_per_date'])
-            bars.extend(normalize_kis_minute_labels(result.get('bars', []), args.kis_minute_label))
+            bars.extend(kis_probe_minutes(result, args.kis_minute_label))
         for day in sorted(past):
             result = probe.run(['history', ticker, str(day)], collector.minutes, ticker, day,
                                max_pages=config['max_pages']['kis_minutes_per_date'])
-            bars.extend(normalize_kis_minute_labels(result.get('bars', []), args.kis_minute_label))
+            bars.extend(kis_probe_minutes(result, args.kis_minute_label))
         for stamp in config['sample']['close_comparison_dates']:
             day = date.fromisoformat(stamp)
             result = probe.run(['daily_raw', ticker, stamp], collector.daily, ticker, day, day)
             bars.extend(result.get('bars', []))
     return bars, {'minute_date_probe': 'earliest observed among requested dates only',
                   'historical_dates': sorted(day.isoformat() for day in past),
-                  'minute_label': args.kis_minute_label}
+                  'minute_label': args.kis_minute_label,
+                  'minute_price_basis': MINUTE_PRICE_BASIS,
+                  'minute_price_basis_unverified_rows': sum(
+                      row['price_basis'] == MINUTE_PRICE_BASIS for row in bars)}
 
 
 def collect_kiwoom(probe, collector, config, symbols, args):
@@ -283,9 +292,11 @@ def verify(store, config, args):
         minutes = all_clean['kiwoom']
         native = [row for row in minutes if row['interval_minutes'] == 5]
         comparisons['kiwoom_derived_vs_native_five'] = compare_bars(aggregate_five(minutes), native, OHLCV)
-        if 'kis' in all_clean and args.kis_minute_label != 'unknown':
-            comparisons['kis_derived_vs_kiwoom_native_five'] = compare_bars(
-                aggregate_five(all_clean['kis']), native, OHLCV)
+        if 'kis' in all_clean:
+            comparisons['kis_derived_vs_kiwoom_native_five'] = {
+                'status': 'not_comparable', 'reason': 'kis_minute_price_basis_unverified',
+                'kis_unverified_minute_rows': run_info['kis']['minute_price_basis_unverified_rows'],
+            }
     return {'evidence_kind': 'live_probe', 'as_of': str(args.as_of), 'retrieved_at': now_utc(),
             'broker_environment': args.broker_env, 'providers': run_info, 'comparisons': comparisons}
 

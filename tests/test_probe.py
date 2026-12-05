@@ -1,6 +1,6 @@
 import importlib.util
 import json
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from krx_alpha.ingestion.common import Checkpoints, private_root
+from krx_alpha.ingestion.quality import SEOUL, stock_bar
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('verify_data_sources', ROOT / 'scripts/verify_data_sources.py')
@@ -89,3 +90,52 @@ def test_provider_request_and_resume_keep_real_and_cached_rows_distinct(monkeypa
     assert second['authentication'] == 'previously_measured'
     assert [task['status'] for task in second['tasks']] == ['cached', 'cached']
     assert second['requests_this_run'] == 0
+
+
+def test_legacy_kis_minutes_cannot_enter_raw_comparison(monkeypatch, tmp_path):
+    for name in ('KIS_APP_KEY', 'KIS_APP_SECRET', 'KIWOOM_APP_KEY', 'KIWOOM_APP_SECRET'):
+        monkeypatch.setenv(name, 'fixture')
+
+    def unexpected_request(*args, **kwargs):
+        pytest.fail('Legacy checkpoint verification should require no network requests')
+
+    monkeypatch.setattr(MODULE.requests.Session, 'request', unexpected_request)
+    monkeypatch.setattr(MODULE, 'PROVIDERS', ('kis', 'kiwoom'))
+    config = yaml.safe_load((ROOT / 'config/data_sources.yaml').read_text(encoding='utf-8'))
+    config['sample']['kis_probe_lookback_days'] = []
+    config['sample']['close_comparison_dates'] = ['2025-12-01']
+    day = date(2025, 12, 1)
+    stamp = datetime(2025, 12, 1, 9, tzinfo=SEOUL)
+    ticker = '005930'
+    legacy_kis = [stock_bar(ticker, (stamp + timedelta(minutes=i)).isoformat(), 1, 'raw',
+                            'krx_minute_unverified', 10, 12, 9, 11, 5,
+                            timestamp_basis='unverified') for i in range(5)]
+    kiwoom = [{**row, 'segment': 'regular', 'timestamp_basis': 'start'} for row in legacy_kis]
+    native_five = stock_bar(ticker, stamp.isoformat(), 5, 'raw', 'regular', 10, 12, 9, 11, 25,
+                            timestamp_basis='start')
+    daily = stock_bar(ticker, str(day), 1440, 'raw', 'daily', 10, 12, 9, 11, 25)
+    args = SimpleNamespace(provider='all', broker_env='live', symbol=[ticker], refresh=False,
+                           as_of=date(2025, 12, 2), kis_date=[day], kis_minute_label='start',
+                           regular_session_date=[day])
+    limits = ':'.join(map(str, config['max_pages'].values()))
+    kiwoom_limit = config['max_pages']['kiwoom_per_symbol_and_interval']
+    kis_version = f'{MODULE.VERSION}:FHKST03010200+FHKST03010230+FHKST03010100:{limits}'
+    kiwoom_version = f'{MODULE.VERSION}:ka11080+ka10064:{limits}'
+    with Checkpoints(tmp_path) as store:
+        history_task = ['history', ticker, str(day)]
+        store.run('kis_live', kis_version, history_task, lambda: {'bars': legacy_kis})
+        store.run('kis_live', kis_version, ['daily_raw', ticker, str(day)], lambda: {'bars': [daily]})
+        for interval, bars in ((1, kiwoom), (5, [native_five])):
+            task = ['chart', ticker, interval, str(args.as_of), kiwoom_limit]
+            store.run('kiwoom_live', kiwoom_version, task, lambda: {'bars': bars})
+        result = MODULE.verify(store, config, args)
+
+    kis = result['providers']['kis']
+    assert [task['status'] for task in kis['tasks']] == ['cached', 'cached']
+    assert kis['minute_price_basis_unverified_rows'] == 5
+    assert kis['price_quality']['issues']['unexplained_grid_gaps'] == 385
+    assert result['comparisons']['kis_derived_vs_kiwoom_native_five'] == {
+        'status': 'not_comparable', 'reason': 'kis_minute_price_basis_unverified',
+        'kis_unverified_minute_rows': 5,
+    }
+    assert result['comparisons']['kiwoom_derived_vs_native_five']['matched_keys'] == 1

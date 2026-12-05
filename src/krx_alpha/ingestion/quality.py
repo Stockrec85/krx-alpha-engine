@@ -37,7 +37,7 @@ def check_bars(bars, spans=(), today=None):
                 eligible[row_key] = None
             continue
         seen[row_key] = row
-        ticker, venue, segment, interval, basis, timestamp = row_key
+        ticker, venue, segment, interval, _, timestamp = row_key
         low, high = row['low'], row['high']
         volume, turnover = row['volume_shares'], row['turnover_krw']
         if not low <= min(row['open'], row['close']) <= max(row['open'], row['close']) <= high or low < 0:
@@ -66,13 +66,12 @@ def check_bars(bars, spans=(), today=None):
     for row in clean:
         if row['interval_minutes'] < 1440:
             ts = datetime.fromisoformat(row['timestamp']).astimezone(SEOUL)
-            group = (row['ticker'], row['venue'], row['segment'], row['interval_minutes'],
-                     row['price_basis'], ts.date())
+            group = (row['ticker'], row['venue'], row['segment'], row['interval_minutes'], ts.date())
             observed[group].add(ts)
     covered = 0
     for ticker, day, interval, session_state in spans:
         covered += 1
-        found = observed[ticker, 'KRX', 'regular', interval, 'raw', day]
+        found = observed[ticker, 'KRX', 'regular', interval, day]
         if session_state == 'suspended':
             issues['unexpected_bars_during_suspension'] += len(found)
             if not found:

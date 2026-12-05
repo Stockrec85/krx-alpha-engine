@@ -5,6 +5,8 @@ from datetime import datetime, timedelta
 from .common import AuthenticationFailed, Blocked, CollectorError, records, require_env, safe_code
 from .quality import SEOUL, stock_bar
 
+MINUTE_PRICE_BASIS = 'unverified'
+
 ENDPOINTS = {
     'today': ('inquire-time-itemchartprice', 'FHKST03010200'),
     'history': ('inquire-time-dailychartprice', 'FHKST03010230'),
@@ -102,7 +104,7 @@ class KisCollector:
             for row in eligible:
                 timestamp = datetime.strptime(target + row['stck_cntg_hour'], '%Y%m%d%H%M%S')
                 bars.append(stock_bar(
-                    ticker, timestamp.replace(tzinfo=SEOUL).isoformat(), 1, 'raw',
+                    ticker, timestamp.replace(tzinfo=SEOUL).isoformat(), 1, MINUTE_PRICE_BASIS,
                     'krx_minute_unverified', row['stck_oprc'], row['stck_hgpr'],
                     row['stck_lwpr'], row['stck_prpr'], row['cntg_vol'],
                     timestamp_basis='unverified',

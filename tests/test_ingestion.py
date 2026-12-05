@@ -105,6 +105,7 @@ def test_kis_historical_cursor_filter_and_account_constraints(fake_secrets):
     start = date(2025, 12, 1)
     result = KisCollector(client, 'live').minutes('005930', start)
     assert [row['timestamp'][11:19] for row in result['bars']] == ['09:02:00', '09:01:00', '09:00:00']
+    assert {row['price_basis'] for row in result['bars']} == {'unverified'}
     assert result['page_sizes'] == [2, 2]
     assert result['pagination_stop'] == 'session_boundary'
     assert client.session.calls[-1][2]['params']['FID_INPUT_HOUR_1'] == '090059'
