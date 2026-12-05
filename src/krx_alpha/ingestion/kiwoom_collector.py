@@ -62,12 +62,14 @@ class KiwoomCollector:
             keys.add(cursor)
         return result, sizes, disposition
 
-    def minutes(self, ticker, interval, *, max_pages):
+    def minutes(self, ticker, interval, *, max_pages, as_of=None):
         if interval not in (1, 5):
             raise ValueError('only 1- and 5-minute charts are supported')
+        parameters = {'stk_cd': ticker, 'tic_scope': str(interval), 'upd_stkpc_tp': '0'}
+        if as_of is not None:
+            parameters['base_dt'] = as_of.strftime('%Y%m%d')
         rows, sizes, disposition = self.chart_pages(
-            'ka11080', {'stk_cd': ticker, 'tic_scope': str(interval), 'upd_stkpc_tp': '0'},
-            'result_list', max_pages,
+            'ka11080', parameters, 'result_list', max_pages,
         )
         bars = []
         for row, _ in rows:
