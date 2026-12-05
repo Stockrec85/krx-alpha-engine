@@ -7,7 +7,7 @@ import logging
 import os
 import tempfile
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -23,7 +23,8 @@ from krx_alpha.ingestion.kis_collector import MINUTE_PRICE_BASIS, KisCollector
 from krx_alpha.ingestion.kiwoom_collector import KiwoomCollector
 from krx_alpha.ingestion.pykrx_collector import PykrxCollector
 from krx_alpha.ingestion.quality import (
-    SEOUL, aggregate_five, check_bars, compare_bars, normalize_kis_minute_labels,
+    SEOUL, aggregate_five, check_bars, compare_bars, key, normalize_kis_minute_labels,
+    split_regular_session,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -213,6 +214,28 @@ def collect_dart(probe, collector, config, symbols, anchor):
                 'intraday_publication_times': 'unverified'}
 
 
+def regular_session_diagnostics(bars, dates, *, compare_native):
+    continuous, closing = split_regular_session(bars, dates)
+    aggregated = aggregate_five(continuous, allow_partial=True)
+    partial = [row for row in aggregated if row['source_rows'] < 5]
+    result = {
+        'dates': sorted(map(str, dates)),
+        'complete_five_minute_windows': len(aggregated) - len(partial),
+        'partial_five_minute_windows': dict(Counter(str(row['source_rows']) for row in partial)),
+        'closing_auction_rows': dict(Counter(str(row['interval_minutes']) for row in closing)),
+    }
+    if compare_native:
+        native = [row for row in continuous if row['interval_minutes'] == 5]
+        partial_keys = {key(row) for row in partial}
+        result['continuous_comparison'] = compare_bars(aggregated, native, OHLCV)
+        result['partial_comparison'] = compare_bars(
+            partial, [row for row in native if key(row) in partial_keys], OHLCV)
+        result['closing_auction_comparison'] = compare_bars(
+            [{**row, 'interval_minutes': 5} for row in closing if row['interval_minutes'] == 1],
+            [row for row in closing if row['interval_minutes'] == 5], OHLCV)
+    return result
+
+
 def verify(store, config, args):
     selected = PROVIDERS if args.provider == 'all' else (args.provider,)
     samples = config['sample']['tickers']
@@ -257,9 +280,10 @@ def verify(store, config, args):
         if provider in ('kis', 'kiwoom'):
             intervals = (1,) if provider == 'kis' else (1, 5)
             today = datetime.now(SEOUL).date()
+            ordinary_dates = {day for day in args.regular_session_date if day < today}
             if provider != 'kis' or args.kis_minute_label != 'unknown':
                 spans = [(ticker, day, interval, 'regular') for ticker in symbols
-                         for day in args.regular_session_date if day < today for interval in intervals]
+                         for day in sorted(ordinary_dates) for interval in intervals]
             if provider == 'kiwoom':
                 # This checks the confirmed 2018 Samsung halt if the feed reaches that date.
                 suspension_day = date(2018, 4, 30)
@@ -280,6 +304,9 @@ def verify(store, config, args):
             'requests_this_run': pace.call_count, 'elapsed_seconds': round(time.monotonic() - started, 3),
             'price_quality': quality if provider != 'dart' else None, **extra,
         }
+        if provider in ('kis', 'kiwoom') and ordinary_dates and spans:
+            run_info[provider]['regular_session_diagnostics'] = regular_session_diagnostics(
+                clean, ordinary_dates, compare_native=provider == 'kiwoom')
 
     comparisons = {}
     if {'pykrx', 'kis'} <= all_clean.keys():

@@ -199,12 +199,17 @@ def test_aggregate_five_quality_and_daily_comparison():
             grouped['volume_shares'], grouped['turnover_krw']) == (10, 16, 9, 15, 15, 165)
     assert aggregate_five(bars[:-1]) == []
     assert aggregate_five([*bars, bars[0]]) == []
+    partial, = aggregate_five([bars[3], bars[1]], allow_partial=True)
+    assert partial['timestamp'] == first.isoformat()
+    assert (partial['source_rows'], partial['open'], partial['close'],
+            partial['volume_shares'], partial['turnover_krw']) == (2, 11, 14, 6, 66)
+    assert aggregate_five([bars[1], bars[1]], allow_partial=True) == []
     invalid = {**bars[1], 'high': 1}
     issue, clean = check_bars([bars[0], bars[0], invalid],
                               [('005930', first.date(), 1, 'regular'),
                                ('000660', first.date(), 1, 'suspended')])
     assert issue['issues'] == {'duplicates': 1, 'invalid_ohlc': 1,
-                              'unexplained_grid_gaps': 389, 'outside_regular_grid': 0,
+                              'unexplained_grid_gaps': 379, 'outside_regular_grid': 0,
                               'unexpected_bars_during_suspension': 0, 'confirmed_suspended_sessions': 1}
     assert clean == bars[:1]
     assert compare_bars([grouped], [{**grouped, 'close': 17}], ('close',))['differences']

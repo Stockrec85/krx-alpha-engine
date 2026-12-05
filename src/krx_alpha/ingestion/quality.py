@@ -5,6 +5,9 @@ from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 SEOUL = ZoneInfo('Asia/Seoul')
+CONTINUOUS_OPEN = time(9)
+CLOSING_AUCTION_OPEN = time(15, 20)
+CLOSING_AUCTION_PRINT = time(15, 30)
 
 
 def stock_bar(ticker, timestamp, interval, basis, segment, open_, high, low, close,
@@ -21,6 +24,10 @@ def stock_bar(ticker, timestamp, interval, basis, segment, open_, high, low, clo
 def key(row):
     return tuple(row[k] for k in
                  ('ticker', 'venue', 'segment', 'interval_minutes', 'price_basis', 'timestamp'))
+
+
+def source_timestamp(row):
+    return datetime.fromisoformat(row.get('original_timestamp', row['timestamp'])).astimezone(SEOUL)
 
 
 def check_bars(bars, spans=(), today=None):
@@ -67,6 +74,8 @@ def check_bars(bars, spans=(), today=None):
         if row['interval_minutes'] < 1440:
             ts = datetime.fromisoformat(row['timestamp']).astimezone(SEOUL)
             group = (row['ticker'], row['venue'], row['segment'], row['interval_minutes'], ts.date())
+            if source_timestamp(row).time() == CLOSING_AUCTION_PRINT:
+                ts = datetime.combine(ts.date(), CLOSING_AUCTION_PRINT, SEOUL)
             observed[group].add(ts)
     covered = 0
     for ticker, day, interval, session_state in spans:
@@ -77,10 +86,14 @@ def check_bars(bars, spans=(), today=None):
             if not found:
                 issues['confirmed_suspended_sessions'] += 1
         elif session_state == 'regular':
-            start = datetime.combine(day, time(9), SEOUL)
-            expected = {start + timedelta(minutes=n) for n in range(0, 390, interval)}
+            start = datetime.combine(day, CONTINUOUS_OPEN, SEOUL)
+            end = datetime.combine(day, CLOSING_AUCTION_OPEN, SEOUL)
+            continuous_minutes = (end - start) // timedelta(minutes=1)
+            expected = {start + timedelta(minutes=n) for n in range(0, continuous_minutes, interval)}
             issues['unexplained_grid_gaps'] += len(expected - found)
-            issues['outside_regular_grid'] += len(found - expected)
+            issues['outside_regular_grid'] += sum(
+                not CLOSING_AUCTION_OPEN <= stamp.time() <= CLOSING_AUCTION_PRINT
+                for stamp in found - expected)
     return {'rows': len(bars), 'unique': len(seen), 'clean': len(clean),
             'confirmed_session_checks': covered, 'issues': dict(issues)}, clean
 
@@ -99,15 +112,32 @@ def normalize_kis_minute_labels(bars, convention):
     return result
 
 
-def aggregate_five(bars):
-    """Build only complete, regular-session windows with five unique observations."""
+def split_regular_session(bars, dates):
+    """Split ordinary KRX dates into continuous trading and closing observations."""
+    continuous, closing = [], []
+    for row in bars:
+        if row['segment'] != 'regular' or row['timestamp_basis'] != 'start':
+            continue
+        stamp = datetime.fromisoformat(row['timestamp']).astimezone(SEOUL)
+        if stamp.date() not in dates:
+            continue
+        source = source_timestamp(row)
+        if source.time() == CLOSING_AUCTION_PRINT:
+            closing.append({**row, 'timestamp': source.isoformat(), 'segment': 'closing_auction'})
+        elif CONTINUOUS_OPEN <= stamp.time() < CLOSING_AUCTION_OPEN:
+            continuous.append(row)
+    return continuous, closing
+
+
+def aggregate_five(bars, *, allow_partial=False):
+    """Aggregate unique observations without filling missing minutes."""
     windows = defaultdict(dict)
     for row in bars:
         if (row['interval_minutes'] != 1 or row['segment'] != 'regular' or
                 row['timestamp_basis'] != 'start'):
             continue
         stamp = datetime.fromisoformat(row['timestamp']).astimezone(SEOUL)
-        if not time(9) <= stamp.time() < time(15, 30) or stamp.second or stamp.microsecond:
+        if not CONTINUOUS_OPEN <= stamp.time() < CLOSING_AUCTION_PRINT or stamp.second or stamp.microsecond:
             continue
         start = stamp.replace(minute=(stamp.minute // 5) * 5)
         window = (row['ticker'], row['venue'], row['price_basis'], start)
@@ -116,13 +146,13 @@ def aggregate_five(bars):
         else:
             windows[window][stamp] = row
     output = []
-    for (ticker, venue, basis, start), slots in sorted(windows.items()):
-        series = [slots.get(start + timedelta(minutes=m)) for m in range(5)]
-        if not all(series):
+    for (_, _, _, start), slots in sorted(windows.items()):
+        if None in slots.values() or (not allow_partial and len(slots) != 5):
             continue
+        series = [slots[stamp] for stamp in sorted(slots)]
         turnovers = [row['turnover_krw'] for row in series]
         output.append({**series[0], 'timestamp': start.isoformat(), 'interval_minutes': 5,
-                       'source_rows': 5, 'open': series[0]['open'], 'close': series[-1]['close'],
+                       'source_rows': len(series), 'open': series[0]['open'], 'close': series[-1]['close'],
                        'high': max(row['high'] for row in series),
                        'low': min(row['low'] for row in series),
                        'volume_shares': sum(row['volume_shares'] for row in series),

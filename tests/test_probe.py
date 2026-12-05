@@ -133,9 +133,34 @@ def test_legacy_kis_minutes_cannot_enter_raw_comparison(monkeypatch, tmp_path):
     kis = result['providers']['kis']
     assert [task['status'] for task in kis['tasks']] == ['cached', 'cached']
     assert kis['minute_price_basis_unverified_rows'] == 5
-    assert kis['price_quality']['issues']['unexplained_grid_gaps'] == 385
+    assert kis['price_quality']['issues']['unexplained_grid_gaps'] == 375
     assert result['comparisons']['kis_derived_vs_kiwoom_native_five'] == {
         'status': 'not_comparable', 'reason': 'kis_minute_price_basis_unverified',
         'kis_unverified_minute_rows': 5,
     }
     assert result['comparisons']['kiwoom_derived_vs_native_five']['matched_keys'] == 1
+
+
+def test_regular_session_diagnostics_separate_partial_and_closing_bars():
+    day = date(2025, 12, 1)
+
+    def bar(stamp, interval, volume):
+        return stock_bar('005930', f'{day}T{stamp}:00+09:00', interval, 'raw', 'regular',
+                         10, 12, 9, 11, volume, timestamp_basis='start')
+
+    continuous = [bar('09:01', 1, 5), bar('09:04', 1, 10), bar('09:00', 5, 15)]
+    closing = [bar('15:30', 1, 20), bar('15:30', 5, 20)]
+    not_selected = {**bar('09:05', 1, 20), 'timestamp': '2025-12-02T09:05:00+09:00'}
+    stats = MODULE.regular_session_diagnostics(
+        [*continuous, *closing, bar('15:20', 1, 50), not_selected], {day}, compare_native=True)
+    assert stats['complete_five_minute_windows'] == 0
+    assert stats['partial_five_minute_windows'] == {'2': 1}
+    assert stats['closing_auction_rows'] == {'1': 1, '5': 1}
+    for name in ('continuous_comparison', 'partial_comparison', 'closing_auction_comparison'):
+        assert stats[name] == {'matched_keys': 1, 'left_only': 0, 'right_only': 0, 'differences': []}
+
+    kis = MODULE.normalize_kis_minute_labels([*continuous[:2], closing[0]], 'end')
+    stats = MODULE.regular_session_diagnostics(kis, {day}, compare_native=False)
+    assert stats['closing_auction_rows'] == {'1': 1}
+    assert stats['partial_five_minute_windows'] == {'2': 1}
+    assert 'closing_auction_comparison' not in stats
