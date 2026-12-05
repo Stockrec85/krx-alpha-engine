@@ -1,6 +1,26 @@
 # Phase 1 데이터 공급처 설정
 
-## Windows · Python 3.12 · VS Code
+## 기본 실행 환경 · Codex Cloud
+
+개발, 테스트와 시세 표본 조회는 Codex Cloud에서 실행한다. GitHub `Stockrec85/krx-alpha-engine`의 `main`으로 코드를 이어 간다. 사용 중인 PC를 계속 켜둘 필요가 없다.
+
+1. Cloud에서 해당 저장소를 열고 Python 3.12 venv를 준비한다. 이미 준비된 Python 3.12 venv는 재사용한다.
+2. 공급처 자격증명은 Cloud에서 사용 가능한 비밀 관리 설정이나 승인된 Vault 연동을 통해 아래 변수명으로 연결한다. 키 값은 채팅, GitHub, 셸 명령 인수, 공개 로그에 넣지 않는다.
+3. `KRX_PRIVATE_DIR`에 저장소 밖의 비공개 경로를 지정한다. 이 경로에는 SQLite 체크포인트와 조회 보고서가 들어간다. Cloud 작업 환경이 교체되면 해당 경로가 유지된다고 가정하지 않는다. 다시 써야 하는 원천 데이터는 공급처 이용 조건이 허용하는 범위에서 암호화된 비공개 저장소에 백업하고, 새 환경에서 복구 가능한지 확인한다. 장기 저장 위치는 연결을 검증한 뒤 사용한다.
+4. 당장은 필요한 시점에 검증을 실행한다. 장중 스케줄 수집은 지속 실행이 가능한 실행기, 보존 저장소, 공급처의 API 제한과 이용권을 확인한 뒤 별도로 구성한다.
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -e '.[test]'
+.venv/bin/python -m playwright install chromium
+.venv/bin/python -m pytest -q
+: "${KRX_PRIVATE_DIR:?Set a private directory outside the repository}"
+.venv/bin/python scripts/verify_data_sources.py --provider kis --broker-env live --symbol 005930 --private-dir "$KRX_PRIVATE_DIR"
+```
+
+키움 REST에서 실행 IP 등록이 필요하다면 실제 Cloud 실행기의 외부 IP와 공급처 정책을 확인한다. 같은 IP가 환경을 바꾼 뒤에도 계속 사용된다고 가정하지 않는다.
+
+## Windows 이전 · Python 3.12 · VS Code
 
 작업 대상으로 승인된 저장소는 `Stockrec85/krx-alpha-engine`이다. 아래 작업은 PowerShell에서 실행한다. 기존 경로가 있다면 원격 주소와 작업 트리를 확인한 뒤 사용한다. 기존 KRX Backtest v10 경로는 사용하지 않는다.
 
@@ -23,13 +43,13 @@ if (Test-Path .\venv\Scripts\python.exe) {
 code .
 ```
 
-기존 venv가 Python 3.12가 아니거나 다른 프로젝트 전용이면 별도 venv를 만들고 VS Code **Python: Select Interpreter**에서 그 실행 파일을 선택한다. 활성화 스크립트 없이 위처럼 venv의 Python을 직접 호출할 수 있다. 작업 에이전트에서는 Cloud Linux와 Python 3.12를 사용했다. 사용자 Windows의 D 드라이브, venv, VS Code 설치 상태는 여기서 확인할 수 없다.
+기존 venv가 Python 3.12가 아니거나 다른 프로젝트 전용이면 별도 venv를 만들고 VS Code **Python: Select Interpreter**에서 그 실행 파일을 선택한다. 활성화 스크립트 없이 위처럼 venv의 Python을 직접 호출할 수 있다. 작업 에이전트에서는 Cloud Linux와 Python 3.12를 사용했다. 이전할 때 사용자 Windows의 D 드라이브, venv, VS Code 설치 상태를 확인한다. 복구한 데이터 체크포인트는 저장소 밖에 두고, Windows에서 쓸 인증 변수는 별도로 다시 설정한다. 이전 전후에 같은 집계와 조회 기록이 보이는지 검증한다.
 
 ## 인증과 제공처
 
-`if (!(Test-Path .env)) { Copy-Item .env.example .env }`를 실행하고, 본인 PC의 `.env`에 발급 정보를 적거나 프로세스 환경변수로 제공한다. 기존 `.env` 파일은 그대로 사용한다. 현재 브로커 환경을 `--broker-env paper|live`로 지정한다. 해당 환경에서 발급된 키를 사용하며, 환경별 검증은 키를 교체해 따로 실행한다.
+Windows로 이전할 때는 `if (!(Test-Path .env)) { Copy-Item .env.example .env }`를 실행하고, 본인 PC의 `.env`에 발급 정보를 적거나 프로세스 환경변수로 제공한다. 기존 `.env` 파일은 그대로 사용한다. 현재 브로커 환경을 `--broker-env paper|live`로 지정한다. 해당 환경에서 발급된 키를 사용하며, 환경별 검증은 키를 교체해 따로 실행한다.
 
-| 공급처 | 로컬 변수 | 인증 준비와 제약 |
+| 공급처 | 환경 변수 | 인증 준비와 제약 |
 | --- | --- | --- |
 | PyKRX | `KRX_ID`, `KRX_PW` | KRX 정보데이터시스템 계정. PyKRX 1.2.10 기준으로 인증하며 실패하면 해당 공급처를 멈춘다. [KRX 정보데이터시스템](https://data.krx.co.kr/) |
 | KIS | `KIS_APP_KEY`, `KIS_APP_SECRET` | 서비스 신청 및 환경에 맞는 앱키. OAuth 토큰은 프로세스 메모리에서만 사용한다. 역사 분봉 예제는 실전 환경이다. [KIS 개발자센터](https://apiportal.koreainvestment.com/about-howto) |

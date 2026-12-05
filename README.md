@@ -48,15 +48,12 @@ API 키·계좌 식별자와 시장 원천 데이터는 저장소 밖에서 관�
 ## Phase 1 · 데이터 확보 검증
 
 - [Phase 1 보고서](docs/PHASE1_REPORT.md)
-- [Windows·Python 3.12 설치와 API 설정](docs/API_SETUP_GUIDE.md)
+- [Codex Cloud 실행·API 설정 및 Windows 이전](docs/API_SETUP_GUIDE.md)
 - [공급처 비교 및 예상 시간](docs/DATA_SOURCE_COMPARISON.md)
 - [데이터 수집 현황 JSON](data/data_source_status.json)
 
 이번 단계는 공급처별 읽기 전용 수집기, 표본 검증 스크립트, 단위·브라우저 테스트를 제공한다. 수집 범위는 [표본 설정](config/data_sources.yaml)을 따른다. 실제 API 실측, 문서 확인, 모의 테스트를 기록에서 구별한다.
 
-```powershell
-.\venv\Scripts\python.exe -m pytest -q
-.\venv\Scripts\python.exe scripts/verify_data_sources.py --provider all --symbol 005930
-```
+현재 기본 실행 환경은 Codex Cloud다. 개발·테스트와 실제 API 표본 조회를 Cloud에서 필요할 때 실행한다. GitHub에는 코드·문서·공개 가능한 집계만 기록한다. API 키는 Cloud의 비밀 설정으로 제공하고, 원천 데이터는 저장소 밖의 비공개 경로에 둔다. 환경 교체 뒤에도 필요한 원천 데이터는 이용 조건이 허용하는 비공개 영구 저장 위치를 확인한 뒤 백업한다.
 
-수집 표본과 자격증명은 개인 PC에서만 관리한다. 로컬 사이트를 확인할 때는 브라우저 테스트의 임시 서버나 [GitHub Pages](https://stockrec85.github.io/krx-alpha-engine/)를 사용한다.
+Cloud 작업은 Windows PC가 꺼져 있어도 진행할 수 있다. 상시 수집을 도입할 때는 지속 실행 환경과 보존 저장소를 먼저 정한다. 이후 Windows로 전환할 때는 같은 GitHub 저장소, 필요한 비공개 데이터, 새로 설정한 인증 변수로 재현한다. [실행 및 이전 절차](docs/API_SETUP_GUIDE.md)
