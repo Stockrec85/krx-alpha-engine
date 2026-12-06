@@ -16,16 +16,20 @@ INSTRUMENTS = {
 VERSIONS = {'kis': 'FHKST03010100:pilot-v1', 'kiwoom': 'ka11080:pilot-v1'}
 
 
+def source_windows(provider, first, last):
+    if provider == 'kiwoom':
+        yield first, last
+        return
+    while first <= last:
+        end = min(first + timedelta(days=60), last)
+        yield first, end
+        first = end + timedelta(days=1)
+
+
 def units(provider):
     for ticker in INSTRUMENTS:
-        if provider == 'kiwoom':
-            yield ticker, START, END
-        else:
-            first = START
-            while first <= END:
-                last = min(first + timedelta(days=60), END)
-                yield ticker, first, last
-                first = last + timedelta(days=1)
+        for first, last in source_windows(provider, START, END):
+            yield ticker, first, last
 
 
 def fetch_batch(provider, collector, ticker, first, last):
