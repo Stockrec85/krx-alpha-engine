@@ -44,3 +44,16 @@ python scripts/run_backtest.py --private-dir "$KRX_PRIVATE_DIR" --snapshot-id "$
 - 세금과 기업행위에 따른 수량·현금 조정, 비용 민감도, 통계적 신뢰구간, 워크포워드·독립 홀드아웃은 추가 데이터와 검증이 필요한 항목이다. 현재 진단 파일럿의 가용 시각과 상장 경계 실거래 재현 한계는 별도 보고서에 기록했다.
 
 [Phase 3 검증 보고서](PHASE3_REPORT.md) · [백테스트 기준](BACKTEST_RULES.md)
+
+## Phase 4 관측 봉 재생
+
+`observe_pilot_bars.py`의 `--collect`는 실행 당일 KST의 파일럿 4종목을 관측한다. 이전 거래일의 공식 KRX 대조가 늦어졌다면 `--verify-pending`으로 당시 보관한 KIS 응답을 확인한다. 아래에서 `KRX_SESSION_FILE`은 공식 출처를 `basis`에 기록하고 `sessions`에 날짜별 `date`, `status`, `open`, `close`를 넣은 거래일 파일이다.
+
+```bash
+python scripts/observe_pilot_bars.py --private-dir "$KRX_PRIVATE_DIR"   --date "$KRX_TRADE_DATE" --session-file "$KRX_SESSION_FILE" --collect
+python scripts/observe_pilot_bars.py --private-dir "$KRX_PRIVATE_DIR"   --date "$KRX_TRADE_DATE" --as-of "$CUTOFF_WITH_OFFSET"
+python scripts/export_pilot_replay.py --private-dir "$KRX_PRIVATE_DIR"   --session-file "$KRX_SESSION_FILE" --universe-db "$KRX_UNIVERSE_DB"   --from "$FIRST_DAY" --to "$LAST_DAY" --as-of "$CUTOFF_WITH_OFFSET"
+python scripts/run_backtest.py --private-dir "$KRX_PRIVATE_DIR"   --replay-input "$REPLAY_INPUT" --strategy day
+```
+
+내보내기가 출력한 `input` 경로를 `REPLAY_INPUT`으로 사용한다. 스윙은 `--strategy swing`으로 바꾼다. 입력은 비공개 경로의 SHA-256으로 고정한다. 정정본은 각 검증 시각에 전략 이력을 갱신하며, 모의 체결 대용가는 처음 검증된 버전의 시가를 사용한다. 최초 검증이 없거나 공식 명부가 기준 시각까지 확보되지 않은 구간은 성과를 산출할 수 없다. [Phase 4 보고서](PHASE4_REPORT.md)

@@ -92,9 +92,15 @@ def run_backtest(bars, sessions, strategy: Strategy, *, tickers, initial_cash=De
                 raise ValueError('intraday bar is outside the configured interval grid')
             if bar.ends > session.closes - timedelta(minutes=10):
                 continue
-        if bar.ticker in opens[bar.opens]:
+        first = opens[bar.opens].get(bar.ticker)
+        if first is not None and (first.revision is None or bar.revision is None):
             raise ValueError('duplicate ticker opening event')
-        opens[bar.opens][bar.ticker] = bar
+        if bar.revision is not None and bar.available_at is None:
+            rejected['bars_without_availability'] += 1
+            continue
+        # Observed replays keep the first verified opening price as the fill proxy.
+        if first is None or (bar.available_at, bar.revision) < (first.available_at, first.revision):
+            opens[bar.opens][bar.ticker] = bar
         events.add(bar.opens)
         if bar.available_at is None:
             rejected['bars_without_availability'] += 1
@@ -144,7 +150,10 @@ def run_backtest(bars, sessions, strategy: Strategy, *, tickers, initial_cash=De
             if not portfolio.buy(order.ticker, bar.open, at, allocation, signal_at=order.signal_at,
                                  exit_at=order.exit_at, isin=isin):
                 rejected['entry_without_cash_or_slot'] += 1
-        batch = sorted(deliveries.get(at, ()), key=lambda item: (item.ticker, item.opens))
+        updates = {}
+        for bar in sorted(deliveries.get(at, ()), key=lambda item: (item.ticker, item.opens, item.revision or 0)):
+            updates[bar.ticker, bar.opens] = bar
+        batch = list(updates.values())
         newest = {bar.ticker: bar.opens for bar in batch}
         for bar in batch:
             series = history[bar.ticker]
@@ -154,13 +163,28 @@ def run_backtest(bars, sessions, strategy: Strategy, *, tickers, initial_cash=De
             if not allowed:
                 rejected['bar_without_verified_membership'] += 1
                 continue
-            if series and series[-1].opens >= bar.opens:
+            if bar.revision is None and series and series[-1].opens >= bar.opens:
                 rejected['out_of_order_bar_ignored'] += 1
                 continue
             if history_isins.get(bar.ticker) != isin:
+                if bar.revision is not None and series and bar.opens < series[-1].opens:
+                    rejected['late_prior_identity_bar'] += 1
+                    continue
                 series.clear()
             history_isins[bar.ticker] = isin
-            series.append(bar)
+            if bar.revision is not None and series and series[-1].opens >= bar.opens:
+                old = next((item for item in series if item.opens == bar.opens), None)
+                if old is not None and old.revision >= bar.revision:
+                    continue
+                retained = [item for item in series if item.opens != bar.opens]
+                retained.append(bar)
+                retained.sort(key=lambda item: item.opens)
+                series.clear()
+                series.extend(retained)
+                if series[-1].opens != bar.opens:
+                    continue  # An older revision updates only subsequent feature history.
+            else:
+                series.append(bar)
             position = portfolio.positions.get(bar.ticker)
             if position is None or (position.isin == isin and bar.ends > position.entry.at):
                 portfolio.marks[bar.ticker] = bar.close

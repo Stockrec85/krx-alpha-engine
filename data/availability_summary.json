@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "phase": 4,
+  "as_of": "2026-12-10",
+  "base_commit": "16be14afdea226dae37ca6ecf44d04b3594470c3",
+  "historical_pilot": {
+    "from": "2025-12-01",
+    "to": "2026-12-04",
+    "trading_days": 248,
+    "tickers": ["005930", "068270", "089030", "220100"],
+    "reconstructed_snapshot_sha256": "1c5d9bb8e84a3241eeefd6efe169e85d99f8ec158ab6e80b1a71e7e4ad1cb695",
+    "original_snapshot_directly_verified": false,
+    "availability_recoverable_from_examined_evidence": false,
+    "sources": {
+      "kis": {
+        "interval_minutes": 1440,
+        "trading_days_per_ticker": 248,
+        "total_rows": 992,
+        "availability_verified_rows": 0,
+        "availability_unverified_rows": 992,
+        "same_day_received_rows_in_archive": 0,
+        "rows_by_ticker": {"005930": 248, "068270": 248, "089030": 248, "220100": 248}
+      },
+      "kiwoom": {
+        "interval_minutes": 5,
+        "trading_days_per_ticker": 248,
+        "total_rows": 76105,
+        "availability_verified_rows": 0,
+        "availability_unverified_rows": 76105,
+        "same_day_received_rows_in_archive": 0,
+        "rows_by_ticker": {"005930": 19029, "068270": 19030, "089030": 19059, "220100": 18987}
+      }
+    },
+    "availability_verified_rows": 0,
+    "availability_unverified_rows": 77097
+  },
+  "forward_observation": {
+    "implementation": "mock_verified",
+    "live_verified_period": null,
+    "live_availability_verified_rows": 0
+  },
+  "independent_backtest": {
+    "decision": "not_run",
+    "reason": "no_new_period_with_verified_live_bar_availability",
+    "historical_phase3_closed_trades": 0,
+    "closed_trades": null,
+    "mdd": null,
+    "profit_factor": null,
+    "win_rate": null
+  }
+}

@@ -73,7 +73,7 @@ class Transport:
         self.timeout = timeout
         self.session = session or requests.Session()
 
-    def request(self, method, url, *, label, validate=None, binary=False, **kwargs):
+    def request(self, method, url, *, label, validate=None, binary=False, observe_body=None, **kwargs):
         def operation():
             try:
                 response = self.session.request(
@@ -94,6 +94,8 @@ class Transport:
                 raise CollectorError(f'http_{response.status_code}',
                                      retryable=transient and (delay is None or delay <= 60),
                                      retry_after=delay)
+            if observe_body is not None:
+                observe_body(response.content, datetime.now(timezone.utc))
             if binary:
                 return response.content
             try:

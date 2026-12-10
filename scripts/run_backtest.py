@@ -8,11 +8,12 @@ import json
 import os
 from pathlib import Path
 import platform
+import sqlite3
 from tempfile import NamedTemporaryFile
 
 import duckdb
 
-from krx_alpha.backtest.cache import read_memberships, read_snapshot
+from krx_alpha.backtest.cache import read_memberships, read_observed_snapshot, read_snapshot
 from krx_alpha.backtest.costs import Costs
 from krx_alpha.backtest.engine import run_backtest
 from krx_alpha.backtest.metrics import MIN_PROFIT_FACTOR, MIN_SCORE, MIN_TRADES
@@ -73,11 +74,24 @@ def run_cached(folder, dataset_id, strategy_name, universe_db):
         roster, snapshots = None, {}
     else:
         roster, snapshots = read_memberships(universe_db, tickers, sessions)
+    input_config = {'snapshot_id': dataset_id,
+                    'snapshot_file_sha256': {name: item['file_sha256'] for name, item in manifest['files'].items()}}
+    return evaluate_inputs(strategy, sessions, bars, scope, roster, snapshots, input_config, exact_scope=exact_scope)
+
+
+def run_observed(path, strategy_name):
+    strategy = DayStrategy() if strategy_name == 'day' else SwingStrategy()
+    manifest, sessions, bars, roster, snapshots = read_observed_snapshot(path, strategy_name)
+    input_config = {'replay_input_sha256': manifest['input_sha256'], 'input_kind': manifest['format'],
+                    'input_cutoff': manifest['scope']['cutoff'], 'input_coverage': manifest['coverage']}
+    return evaluate_inputs(strategy, sessions, bars, manifest['scope'], roster, snapshots, input_config)
+
+
+def evaluate_inputs(strategy, sessions, bars, scope, roster, snapshots, input_config, *, exact_scope=True):
     costs = Costs()
     run_config = {
-        'snapshot_id': dataset_id, 'universe': 'pilot4', 'tickers': list(tickers), 'strategy': strategy.name,
+        **input_config, 'universe': 'pilot4', 'tickers': list(INSTRUMENTS), 'strategy': strategy.name,
         'code_sha256': code_sha256(), 'python': platform.python_version(), 'duckdb': duckdb.__version__,
-        'snapshot_file_sha256': {name: item['file_sha256'] for name, item in manifest['files'].items()},
         'parameters': asdict(strategy), 'signal_clock': strategy.signal_clock, 'inputs': strategy.inputs,
         'cached_only': True, 'interval_minutes': strategy.interval_minutes, 'initial_cash_krw': str(INITIAL_CASH),
         'costs': {key: str(value) for key, value in asdict(costs).items()},
@@ -86,7 +100,7 @@ def run_cached(folder, dataset_id, strategy_name, universe_db):
     }
     run_id = digest(canonical_json(run_config))
     rows, trades, curves = {}, {}, {}
-    for ticker in tickers:
+    for ticker in INSTRUMENTS:
         observed_days = len({bar.day for bar in bars[ticker]})
         input_info = {'bars': len(bars[ticker]), 'observed_days': observed_days,
                       'bars_with_availability': sum(bar.available_at is not None for bar in bars[ticker])}
@@ -121,7 +135,9 @@ def main():
     parser.add_argument('--universe', default='pilot4', choices=('pilot4', 'repo-pilot4'),
                         help='Phase 2 pilot universe (repo-pilot4 is an alias)')
     parser.add_argument('--private-dir', type=Path, default=os.environ.get('KRX_PRIVATE_DIR'))
-    parser.add_argument('--snapshot-id', help='64-character SHA-256 dataset ID; inferred if exactly one exists')
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument('--snapshot-id', help='64-character SHA-256 dataset ID; inferred if exactly one exists')
+    source.add_argument('--replay-input', type=Path, help='Private frozen observation input JSON')
     parser.add_argument('--universe-db', type=Path, help='Private verified historical universe database')
     parser.add_argument('--cached-only', action='store_true', default=True, help='Use only cached inputs (the default)')
     args = parser.parse_args()
@@ -130,21 +146,26 @@ def main():
     os.umask(0o077)
     try:
         folder = private_root(args.private_dir, ROOT)
-        snapshots = folder / 'snapshots'
-        if snapshots.is_symlink():
-            raise ValueError('snapshot root must not be a symlink')
-        dataset_id = args.snapshot_id
-        if dataset_id is None:
-            found = sorted(p.parent.name for p in snapshots.glob('*/manifest.json') if p.is_file())
-            if len(found) != 1:
-                raise ValueError('provide --snapshot-id when no unique cached snapshot exists')
-            dataset_id = found[0]
-        roster = args.universe_db
-        if roster is None and (folder / 'universe.duckdb').exists():
-            roster = folder / 'universe.duckdb'
-        if roster is not None and roster.resolve().is_relative_to(ROOT):
-            raise ValueError('historical universe data must be outside the checkout')
-        summary, trades, curves = run_cached(folder, dataset_id, args.strategy, roster)
+        if args.replay_input:
+            if args.universe_db or args.replay_input.resolve().is_relative_to(ROOT):
+                raise ValueError('use a private replay input with its included official roster')
+            summary, trades, curves = run_observed(args.replay_input, args.strategy)
+        else:
+            snapshots = folder / 'snapshots'
+            if snapshots.is_symlink():
+                raise ValueError('snapshot root must not be a symlink')
+            dataset_id = args.snapshot_id
+            if dataset_id is None:
+                found = sorted(p.parent.name for p in snapshots.glob('*/manifest.json') if p.is_file())
+                if len(found) != 1:
+                    raise ValueError('provide --snapshot-id when no unique cached snapshot exists')
+                dataset_id = found[0]
+            roster = args.universe_db
+            if roster is None and (folder / 'universe.duckdb').exists():
+                roster = folder / 'universe.duckdb'
+            if roster is not None and roster.resolve().is_relative_to(ROOT):
+                raise ValueError('historical universe data must be outside the checkout')
+            summary, trades, curves = run_cached(folder, dataset_id, args.strategy, roster)
         runs = folder / 'backtest-runs'
         if runs.is_symlink():
             raise ValueError('backtest output root must not be a symlink')
@@ -157,7 +178,7 @@ def main():
         write_json(target / 'summary.json', summary)
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         return 2 if any(item['metrics']['decision'] == 'blocked' for item in summary['symbols'].values()) else 0
-    except (ValueError, OSError, duckdb.Error) as error:
+    except (ValueError, OSError, KeyError, TypeError, duckdb.Error, sqlite3.Error) as error:
         parser.exit(2, f'Backtest error: {error}\n')
 
 

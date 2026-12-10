@@ -24,6 +24,7 @@ class Bar:
     low: int
     close: int
     volume: int
+    revision: int | None = None
 
 
 @dataclass(frozen=True)

@@ -9,6 +9,8 @@ from krx_alpha.pilot import KIWOOM_MINUTE_INTERVAL
 from krx_alpha.pilot_snapshot import verify_snapshot
 from krx_alpha.strategy.base import Bar, Session
 
+from .observed_input import read_input as read_observed_snapshot
+
 
 def read_snapshot(folder, dataset_id, tickers, cadence, interval_minutes):
     manifest = verify_snapshot(folder, dataset_id)

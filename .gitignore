@@ -14,6 +14,7 @@ data/*
 !data/project_status.json
 !data/data_source_status.json
 !data/backtest_summary.json
+!data/availability_summary.json
 *.sqlite
 *.sqlite-*
 *.sqlite3
