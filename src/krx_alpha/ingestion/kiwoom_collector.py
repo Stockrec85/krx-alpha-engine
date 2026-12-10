@@ -35,7 +35,7 @@ class KiwoomCollector:
             self.token = token
             self.authenticated = True
 
-    def chart_pages(self, tr_id, parameters, field, max_pages):
+    def chart_pages(self, tr_id, parameters, field, max_pages, *, reached_start=None):
         self.authenticate()
         result, sizes, keys = [], [], set()
         cursor = ''
@@ -55,6 +55,9 @@ class KiwoomCollector:
             if headers.get('cont-yn', 'N').upper() != 'Y':
                 disposition = 'provider_end'
                 break
+            if reached_start is not None and reached_start(rows):
+                disposition = 'requested_start'
+                break
             cursor = headers.get('next-key', '')
             if not cursor or cursor in keys:
                 disposition = 'cursor_stalled'
@@ -62,15 +65,28 @@ class KiwoomCollector:
             keys.add(cursor)
         return result, sizes, disposition
 
-    def minutes(self, ticker, interval, *, max_pages, as_of=None):
+    def minutes(self, ticker, interval, *, max_pages, as_of=None, first_date=None):
         if interval not in (1, 5):
             raise ValueError('only 1- and 5-minute charts are supported')
         parameters = {'stk_cd': ticker, 'tic_scope': str(interval), 'upd_stkpc_tp': '0'}
         if as_of is not None:
             parameters['base_dt'] = as_of.strftime('%Y%m%d')
+        reached_start = None
+        if first_date is not None:
+            cutoff = first_date.strftime('%Y%m%d')
+
+            def reached_start(rows):
+                clocks = [datetime.strptime(row['cntr_tm'], '%Y%m%d%H%M%S') for row in rows]
+                return (bool(clocks) and clocks == sorted(clocks, reverse=True)
+                        and rows[-1]['cntr_tm'][:8] < cutoff)
+
         rows, sizes, disposition = self.chart_pages(
-            'ka11080', parameters, 'result_list', max_pages,
+            'ka11080', parameters, 'result_list', max_pages, reached_start=reached_start,
         )
+        fields = ('cntr_tm', 'open_pric', 'high_pric', 'low_pric', 'cur_prc', 'trde_qty')
+        if (disposition == 'provider_end' and len(rows) == 1
+                and all(rows[0][0].get(field) in (None, '') for field in fields)):
+            rows = []
         bars = []
         for row, _ in rows:
             ts = datetime.strptime(row['cntr_tm'], '%Y%m%d%H%M%S').replace(tzinfo=SEOUL)

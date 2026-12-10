@@ -1,0 +1,185 @@
+{
+  "schema_version": 1,
+  "scope_phase": 3,
+  "as_of": "2026-12-10",
+  "status": "not_run",
+  "period": {
+    "start": "2025-12-01",
+    "end": "2026-12-04",
+    "trading_days": 248
+  },
+  "evidence": {
+    "implementation": "verified_with_mock_inputs",
+    "replayed_identically": true,
+    "official_roster_trading_days": 248,
+    "availability_timestamps_verified": 0,
+    "snapshot_provenance": {
+      "kind": "rebuilt_from_private_expansion_db",
+      "phase2_original_snapshot_sha256": "cfcb74dcd99c0908e5df5b4057f9a20e02c75625761c17be1d250da68a389b82",
+      "phase2_original_verified_in_phase3": false
+    },
+    "cloud_pytest": {
+      "phase3": {
+        "passed": 47,
+        "failed": 0,
+        "skipped": 0,
+        "passed_by_group": {
+          "backtest_engine": 8,
+          "backtest_metrics": 5,
+          "dashboard": 5,
+          "other": 29
+        }
+      },
+      "combined": {
+        "passed": 72,
+        "failed": 0,
+        "skipped": 0,
+        "passed_by_group": {
+          "backtest_engine": 8,
+          "backtest_metrics": 5,
+          "dashboard": 5,
+          "other": 54
+        }
+      }
+    }
+  },
+  "pilot_cached_coverage": {
+    "kis_daily_rows": 992,
+    "kiwoom_five_minute_rows": 76105,
+    "continuous_session_bars": 75112,
+    "continuous_gaps_seconds": {
+      "300": 74019,
+      "600": 67,
+      "900": 2,
+      "1800": 31,
+      "2100": 1
+    },
+    "off_five_minute_grid": 0
+  },
+  "runs": [
+    {
+      "universe": "pilot4",
+      "strategy": "day",
+      "run_id": "79464717869f40c8d8c84ea27fae521ca2f0816156f03a9dfc3515f47a31aa76",
+      "snapshot_sha256": "1c5d9bb8e84a3241eeefd6efe169e85d99f8ec158ab6e80b1a71e7e4ad1cb695",
+      "code_sha256": "0fa00106bf0e9c7e2d54a6a1bd6f88a754021b83447f749da9532512c08b9350",
+      "interval_minutes": 5,
+      "symbols": [
+        {
+          "ticker": "005930",
+          "name": "삼성전자",
+          "trades": 0,
+          "return": 0.0,
+          "mdd": 0.0,
+          "profit_factor": null,
+          "win_rate": null,
+          "score": null,
+          "decision": "not_run",
+          "reason": "fewer_than_30_closed_trades",
+          "bars_with_availability": 0
+        },
+        {
+          "ticker": "068270",
+          "name": "셀트리온",
+          "trades": 0,
+          "return": 0.0,
+          "mdd": 0.0,
+          "profit_factor": null,
+          "win_rate": null,
+          "score": null,
+          "decision": "not_run",
+          "reason": "fewer_than_30_closed_trades",
+          "bars_with_availability": 0
+        },
+        {
+          "ticker": "089030",
+          "name": "테크윙",
+          "trades": 0,
+          "return": 0.0,
+          "mdd": 0.0,
+          "profit_factor": null,
+          "win_rate": null,
+          "score": null,
+          "decision": "not_run",
+          "reason": "fewer_than_30_closed_trades",
+          "bars_with_availability": 0
+        },
+        {
+          "ticker": "220100",
+          "name": "퓨쳐켐",
+          "trades": 0,
+          "return": 0.0,
+          "mdd": 0.0,
+          "profit_factor": null,
+          "win_rate": null,
+          "score": null,
+          "decision": "not_run",
+          "reason": "fewer_than_30_closed_trades",
+          "bars_with_availability": 0
+        }
+      ]
+    },
+    {
+      "universe": "pilot4",
+      "strategy": "swing",
+      "run_id": "eb587d0d864252ae25556c011b9171d14793e267296349dc1508d64313ba7428",
+      "snapshot_sha256": "1c5d9bb8e84a3241eeefd6efe169e85d99f8ec158ab6e80b1a71e7e4ad1cb695",
+      "code_sha256": "0fa00106bf0e9c7e2d54a6a1bd6f88a754021b83447f749da9532512c08b9350",
+      "interval_minutes": 1440,
+      "symbols": [
+        {
+          "ticker": "005930",
+          "name": "삼성전자",
+          "trades": 0,
+          "return": 0.0,
+          "mdd": 0.0,
+          "profit_factor": null,
+          "win_rate": null,
+          "score": null,
+          "decision": "not_run",
+          "reason": "fewer_than_30_closed_trades",
+          "bars_with_availability": 0
+        },
+        {
+          "ticker": "068270",
+          "name": "셀트리온",
+          "trades": 0,
+          "return": 0.0,
+          "mdd": 0.0,
+          "profit_factor": null,
+          "win_rate": null,
+          "score": null,
+          "decision": "not_run",
+          "reason": "fewer_than_30_closed_trades",
+          "bars_with_availability": 0
+        },
+        {
+          "ticker": "089030",
+          "name": "테크윙",
+          "trades": 0,
+          "return": 0.0,
+          "mdd": 0.0,
+          "profit_factor": null,
+          "win_rate": null,
+          "score": null,
+          "decision": "not_run",
+          "reason": "fewer_than_30_closed_trades",
+          "bars_with_availability": 0
+        },
+        {
+          "ticker": "220100",
+          "name": "퓨쳐켐",
+          "trades": 0,
+          "return": 0.0,
+          "mdd": 0.0,
+          "profit_factor": null,
+          "win_rate": null,
+          "score": null,
+          "decision": "not_run",
+          "reason": "fewer_than_30_closed_trades",
+          "bars_with_availability": 0
+        }
+      ]
+    }
+  ]
+}

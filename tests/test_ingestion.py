@@ -139,6 +139,33 @@ def test_kiwoom_rest_pagination_stops_on_repeated_key(fake_secrets):
     assert check_bars(result['bars'])[0]['issues']['duplicates'] == 1
 
 
+def test_kiwoom_rest_continues_through_requested_date(fake_secrets):
+    row = {'open_pric': '10', 'high_pric': '13', 'low_pric': '9',
+           'cur_prc': '12', 'trde_qty': '30'}
+    client = transport(
+        Response({'return_code': 0, 'token': 'fixture-token'}),
+        Response({'return_code': 0, 'result_list': [{**row, 'cntr_tm': '20251201153000'}]},
+                 headers={'cont-yn': 'Y', 'next-key': 'first'}),
+        Response({'return_code': 0, 'result_list': [
+            {**row, 'cntr_tm': '20251201090000'}, {**row, 'cntr_tm': '20251128153000'}]},
+                 headers={'cont-yn': 'Y', 'next-key': 'second'}),
+    )
+    day = date(2025, 12, 1)
+    result = KiwoomCollector(client, 'paper').minutes('005930', 5, max_pages=4, as_of=day, first_date=day)
+    assert result['pagination_stop'] == 'requested_start'
+    assert result['page_sizes'] == [1, 2]
+
+
+def test_kiwoom_rest_terminal_blank_price_row_is_empty(fake_secrets):
+    fields = ('cntr_tm', 'open_pric', 'high_pric', 'low_pric', 'cur_prc', 'trde_qty')
+    client = transport(Response({'return_code': 0, 'token': 'fixture-token'}),
+                       Response({'return_code': 0, 'result_list': [dict.fromkeys(fields, '')]}))
+    day = date(2025, 12, 1)
+    result = KiwoomCollector(client, 'paper').minutes('005930', 5, max_pages=3, as_of=day, first_date=day)
+    assert result['bars'] == []
+    assert result['pagination_stop'] == 'provider_end'
+
+
 def test_dart_company_zip_list_correction_and_financials(fake_secrets):
     data = BytesIO()
     with ZipFile(data, 'w') as zipped:

@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 import duckdb
 
-from .pilot import END, INSTRUMENTS, START, VERSIONS
+from .pilot import END, INSTRUMENTS, KIWOOM_MINUTE_INTERVAL, START, VERSIONS
 from .pilot_calendar import pilot_calendar
 from .pilot_storage import canonical_json, digest
 
@@ -34,8 +34,7 @@ TABLES = {
 
 
 def scope():
-    return {'from': str(START), 'to': str(END), 'tickers': sorted(INSTRUMENTS),
-            'sources': sorted(VERSIONS)}
+    return {'from': str(START), 'to': str(END), 'tickers': sorted(INSTRUMENTS), 'sources': sorted(VERSIONS)}
 
 
 def initialize_snapshot(db):
@@ -55,6 +54,10 @@ def initialize_snapshot(db):
         CREATE TEMP TABLE snapshot_sources AS
         SELECT * FROM sources WHERE source_id IN (SELECT unnest(?::VARCHAR[]))
     """, [list(VERSIONS)])
+    if dict(db.execute('SELECT source_id, interval_minutes FROM snapshot_sources').fetchall()) != {
+        'kis': 1440, 'kiwoom': KIWOOM_MINUTE_INTERVAL,
+    }:
+        raise ValueError('cached source intervals differ from the requested snapshot')
     db.execute("""
         CREATE TEMP VIEW snapshot_prices AS
         SELECT b.* FROM current_price_bars b

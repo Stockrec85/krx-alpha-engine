@@ -6,6 +6,7 @@ import pytest
 duckdb = pytest.importorskip('duckdb')
 
 from krx_alpha import pilot_snapshot
+from krx_alpha.backtest.cache import read_snapshot
 from krx_alpha.ingestion.quality import stock_bar
 from krx_alpha.pilot_calendar import pilot_calendar
 from krx_alpha.pilot_storage import initialize, start_attempt, store_batch
@@ -25,14 +26,14 @@ def narrow_scope(monkeypatch, day, closed):
     ])
 
 
-def fixture_batch(db, source, day):
+def fixture_batch(db, source, day, *, minute_clocks=('16:30:00',)):
     interval = 1440 if source == 'kis' else 5
-    ts = str(day) if source == 'kis' else f'{day}T16:30:00+09:00'
-    bar = stock_bar(TICKER, ts, interval, 'raw', 'daily' if source == 'kis' else 'regular',
-                    10, 12, 9, 11, 25, timestamp_basis=None if source == 'kis' else 'start')
+    timestamps = [str(day)] if source == 'kis' else [f'{day}T{clock}+09:00' for clock in minute_clocks]
+    bars = [stock_bar(TICKER, ts, interval, 'raw', 'daily' if source == 'kis' else 'regular',
+                      10, 12, 9, 11, 25, timestamp_basis=None if source == 'kis' else 'start') for ts in timestamps]
     attempt = (str(uuid4()), source, TICKER, day, day)
     start_attempt(db, attempt)
-    store_batch(db, attempt, {'bars': [bar], 'page_sizes': [1]}, '2026-11-21T01:00:00+00:00', False)
+    store_batch(db, attempt, {'bars': bars, 'page_sizes': [len(bars)]}, '2026-11-21T01:00:00+00:00', False)
 
 
 def test_pilot_calendar_covers_closed_and_special_sessions():
@@ -77,3 +78,23 @@ def test_snapshot_refuses_a_missing_source_day(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='coverage mismatch.*incomplete=1'):
         pilot_snapshot.create_snapshot(database, output)
     assert list(output.iterdir()) == []
+
+
+def test_snapshot_and_backtest_reader_preserve_five_minute_opening_labels(tmp_path, monkeypatch):
+    narrow_scope(monkeypatch, DAY, CLOSED)
+    database = tmp_path / 'market.duckdb'
+    with duckdb.connect(str(database)) as db:
+        initialize(db)
+        fixture_batch(db, 'kis', DAY)
+        fixture_batch(db, 'kiwoom', DAY, minute_clocks=('10:00:00', '10:05:00', '16:30:00'))
+    output = tmp_path / 'snapshots'
+    snapshot = pilot_snapshot.create_snapshot(database, output)
+    dataset_id = snapshot['dataset_id']
+    _, sessions, bars = read_snapshot(output / dataset_id, dataset_id, [TICKER], 'day', 5)
+    first, second = bars[TICKER]
+    assert first.opens == sessions[0].opens
+    assert first.ends == second.opens
+    assert (second.opens - first.opens).total_seconds() == 300
+    assert first.available_at is None
+    with pytest.raises(ValueError, match='5-minute'):
+        read_snapshot(output / dataset_id, dataset_id, [TICKER], 'day', 3)

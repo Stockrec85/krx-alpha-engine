@@ -14,6 +14,7 @@ INSTRUMENTS = {
     '220100': ('퓨쳐켐', 'KOSDAQ'),
 }
 VERSIONS = {'kis': 'FHKST03010100:pilot-v1', 'kiwoom': 'ka11080:pilot-v1'}
+KIWOOM_MINUTE_INTERVAL = 5
 
 
 def source_windows(provider, first, last):
@@ -32,14 +33,16 @@ def units(provider):
             yield ticker, first, last
 
 
-def fetch_batch(provider, collector, ticker, first, last):
+def fetch_batch(provider, collector, ticker, first, last, *, stop_at_start=False):
     if provider == 'kis':
         result = collector.daily(ticker, first, last)
         if result['page_sizes'][0] >= 100:
             raise CollectorError('daily_page_limit')
     else:
-        result = collector.minutes(ticker, 5, max_pages=35, as_of=last)
-        if result['pagination_stop'] != 'provider_end':
+        options = {'first_date': first} if stop_at_start else {}
+        result = collector.minutes(ticker, KIWOOM_MINUTE_INTERVAL, max_pages=35, as_of=last, **options)
+        stops = {'provider_end', 'requested_start'} if stop_at_start else {'provider_end'}
+        if result['pagination_stop'] not in stops:
             raise CollectorError('kiwoom_' + result['pagination_stop'])
 
     if any(row['timestamp'][:10] > str(last) for row in result['bars']):

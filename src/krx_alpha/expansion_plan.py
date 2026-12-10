@@ -41,6 +41,19 @@ def select_market(candidates, market, reused):
     return (selected + [item for item in ordered if item not in selected])[:PER_MARKET]
 
 
+def select_dated_cohort(rows, preferred_isins):
+    """Prefer the existing sample and fill each market from the dated common-stock list."""
+    cohort = {}
+    for market in MARKETS:
+        eligible = [(isin, ticker, name) for isin, ticker, member_market, share_class, name in rows
+                    if member_market == market and share_class == '보통주']
+        if len(eligible) < PER_MARKET:
+            raise ValueError(f'{market} has fewer than {PER_MARKET} eligible common stocks')
+        eligible.sort(key=lambda item: (item[0] not in preferred_isins, digest(item[0]), item[0]))
+        cohort.update({ticker: (isin, name, market) for isin, ticker, name in eligible[:PER_MARKET]})
+    return cohort
+
+
 def require_trading_days(days, snapshots):
     missing = sorted(set(days) - snapshots.keys())
     if missing:

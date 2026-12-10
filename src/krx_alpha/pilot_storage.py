@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 from .ingestion.common import CollectorError
 from .ingestion.quality import SEOUL
-from .pilot import INSTRUMENTS, VERSIONS
+from .pilot import INSTRUMENTS, KIWOOM_MINUTE_INTERVAL, VERSIONS
 
 # Verified exceptions only. Unlisted dates retain their provider session label.
 EXCEPTIONS = (
@@ -150,7 +150,7 @@ def digest(data):
 
 def prepare_bars(source, ticker, first, last, bars):
     result = []
-    interval = 1440 if source == 'kis' else 5
+    interval = 1440 if source == 'kis' else KIWOOM_MINUTE_INTERVAL
     fields = ('open', 'high', 'low', 'close', 'volume_shares', 'turnover_krw')
     for row in bars:
         if (row['ticker'], row['venue'], row['price_basis'], row['interval_minutes']) != (
@@ -180,14 +180,15 @@ def prepare_bars(source, ticker, first, last, bars):
     return sorted(result, key=lambda row: (row['trade_date'], row['source_label']))
 
 
-def initialize(db):
+def initialize(db, instruments=INSTRUMENTS):
     db.execute(SCHEMA)
-    db.executemany('INSERT INTO instruments VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
-                   [(ticker, *details) for ticker, details in INSTRUMENTS.items()])
+    if instruments:
+        db.executemany('INSERT INTO instruments VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
+                       [(ticker, *details) for ticker, details in instruments.items()])
     db.executemany(
         'INSERT INTO sources (source_id, adapter_version, interval_minutes) VALUES (?, ?, ?) '
         'ON CONFLICT (source_id) DO UPDATE SET adapter_version = excluded.adapter_version',
-        [(source, version, 1440 if source == 'kis' else 5) for source, version in VERSIONS.items()])
+        [(source, version, 1440 if source == 'kis' else KIWOOM_MINUTE_INTERVAL) for source, version in VERSIONS.items()])
     db.executemany('INSERT INTO session_exceptions VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', EXCEPTIONS)
 
 

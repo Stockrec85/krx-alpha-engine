@@ -39,8 +39,9 @@ def main():
         days.update(day for day, status, *_ in pilot_calendar() if status.startswith('open_'))
     if args.krx_export_dir and not days:
         parser.error('--krx-export-dir requires dates')
-    if any(day < date(2010, 1, 4) or day >= datetime.now(SEOUL).date() for day in days):
-        parser.error('dates must be past dates from 2010-01-04 onward')
+    today = datetime.now(SEOUL).date()
+    if any(not date(2010, 1, 4) <= day <= today for day in days):
+        parser.error('dates must be between 2010-01-04 and today in Asia/Seoul')
     if os.name != 'nt':
         os.umask(0o077)
     load_dotenv(ROOT / '.env', interpolate=False)
