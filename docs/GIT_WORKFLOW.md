@@ -15,7 +15,9 @@
 
 ## GitHub 권한 및 대체 통제
 
-공개 저장소는 GitHub Free에서도 보호 브랜치를 사용할 수 있다. 규칙 추가·변경은 관리자 권한 또는 지정된 역할이 필요하다. 현재 `main`과 `develop`의 `protected` 값은 모두 false다. 이 연결은 `admin=false`이며 보호 설정 상세 조회는 HTTP 403으로 차단됐다. 관리 설정 강제 적용은 BLOCKED다. 관리자 적용 대상은 `main`과 `develop`이다. PR과 최소 1건 독립 승인, required CI 검사, force push와 삭제 금지, 가능하면 관리자 우회 제한을 설정한다.
+공개 저장소는 GitHub Free에서도 보호 브랜치를 사용할 수 있다. 현재 연결의 관리자 권한이 없어 보호 적용은 **BLOCKED**다. 마지막 확인에서 `main`과 `develop`은 미보호였고 상세 조회는 HTTP 403이었다.
+
+Owner 또는 관리자는 저장소 **Settings → Rules → Rulesets**에서 활성 브랜치 규칙을 만들고 `main`·`develop`을 대상으로 선택한다. **Require a pull request before merging**, 승인 1건 이상, 필수 상태 검사 **Python and regression checks**, force push 및 삭제 차단을 설정한다. 직접 변경이 가능한 bypass 권한도 검토한다. 적용 후 대상 브랜치와 필수 검사가 활성화됐는지 확인한다.
 
 적용 전에는 작업자 브랜치만 쓰고, 통합 담당자가 CI 결과와 독립 리뷰를 확인한 뒤 GitHub PR로 병합한다. 이 절차는 운영 통제이며 GitHub의 직접 푸시를 기술적으로 차단하는 보호 규칙은 관리자 설정을 통해 활성화한다. [GitHub 보호 브랜치 안내](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
 

@@ -2,6 +2,8 @@
 
 규격 변경은 Issue에서 생산자와 소비자를 지정하고 계약·테스트를 함께 수정한다. 기존 물리 스키마와 필드는 [DATA_SCHEMA.md](DATA_SCHEMA.md)가 기준이다.
 
+Meta Muse는 데이터 계약 구현과 합성 검증을 담당하며, 실제 API 인증·수집·비공개 원장 검증은 승인된 Codex Cloud에서 수행한다. 자료형, NULL 허용, 시간대, 값의 의미 및 소비자 호환성 검증 확대는 [GOV-QA-07 후속 백로그 #5](https://github.com/Stockrec85/krx-alpha-engine/issues/5)에서 추적한다.
+
 | 경계 | 계약 |
 |---|---|
 | 공급처 수신 → 정규화 | KRX 공식 데이터, KIS와 키움은 소스와 adapter version을 구분한다. 시세는 venue, ticker, 거래일, 시간대가 있는 봉 시작·종료, 가격 기준, interval, OHLCV와 revision을 기록한다. 가격·거래량 단위 및 발생 시각은 공급처 근거가 필요하다. |

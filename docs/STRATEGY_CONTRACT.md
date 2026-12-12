@@ -8,3 +8,5 @@
 - Holdout과 forward 입력 컷오프, 동결 결정을 보존한다. 참조 전략의 변경과 스코어·평가 조건 변경은 승인된 Issue와 동일 조건의 재현 검증을 거친다.
 
 [백테스트 규칙](BACKTEST_RULES.md) · [엔진 실행 방법](BACKTEST_ENGINE.md) · [검증 범위](TEST_REPORT.md)
+
+계약 변경 시 필드 자료형과 의미, NULL, 시간대 및 정상 진입점의 하위 호환성 검증은 [후속 백로그 #5](https://github.com/Stockrec85/krx-alpha-engine/issues/5)에서 추적한다.

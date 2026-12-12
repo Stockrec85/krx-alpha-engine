@@ -10,4 +10,4 @@
 4. [검증 절차](docs/TEST_REPORT.md)를 실행한다. 모의 데이터와 실측 결과를 구분하고 제출 양식으로 PR에 기록한다. `main` 직접 수정·푸시, 강제 푸시, 사용자 변경 삭제를 금지한다.
 5. 비공개 데이터·인증정보와 실주문 제한을 준수한다. [보안 정책](SECURITY.md)
 
-담당 환경은 Meta Muse 데이터, GPT Dot 연구, Codex Cloud 엔진·통합이다. 브랜치 및 리뷰 절차는 [형상관리](docs/GIT_WORKFLOW.md)를 따른다.
+Meta Muse는 데이터 코드와 합성 테스트, GPT Dot은 연구와 독립 성과 검증을 담당한다. Codex Cloud는 엔진·통합과 승인된 환경의 실제 API 인증·수집·비공개 DB 및 실데이터 검증을 담당한다. 브랜치 및 리뷰 절차는 [형상관리](docs/GIT_WORKFLOW.md)를 따른다.
