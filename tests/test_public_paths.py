@@ -1,4 +1,5 @@
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -13,6 +14,8 @@ import check_public_paths as guard
     'research/rows.msgpack', 'records/day.jsonl', 'misc/unnamed.json',
     'misc/payload.txt', 'nested/raw/responses.dat', 'nested/.env.example',
     'DATA/project_status.json', 'misc/provider.sqlite3-wal', 'misc/trades.unknown',
+    'private-data/notes.md', 'backtest_runs/report.html', 'nested/secrets/settings.py',
+    'snapshot/index.md',
 ])
 def test_rejects_non_public_formats_and_paths(path):
     assert guard.private_path(path)
@@ -101,3 +104,97 @@ def test_detects_unapproved_value_in_staged_example_even_with_clean_worktree(rep
     assert result.returncode == 1
     assert 'Invalid .env.example' in result.stdout
     assert 'staged-fixture-value' not in result.stdout + result.stderr
+
+
+def test_full_history_rejects_files_deleted_from_a_separate_ref(repo):
+    folder, base = repo
+    git(folder, 'checkout', '-qb', 'other-ref')
+    (folder / 'capture.raw').write_text('synthetic\n')
+    git(folder, 'add', '.')
+    git(folder, 'commit', '-qm', 'add fixture')
+    git(folder, 'rm', 'capture.raw')
+    git(folder, 'commit', '-qm', 'remove fixture')
+    git(folder, 'checkout', '-q', '--detach', base)
+    assert invoke(folder).returncode == 0
+    assert invoke(folder, '--all-history').returncode == 1
+
+
+@pytest.mark.parametrize('kind', ['binary', 'symlink'])
+def test_rejects_non_source_objects_under_allowed_extensions(repo, kind):
+    folder, base = repo
+    path = folder / 'allowed.py'
+    if kind == 'binary':
+        path.write_bytes(b'synthetic\0binary')
+    else:
+        try:
+            path.symlink_to('missing-relative-target')
+        except OSError:
+            pytest.skip('symlink creation unavailable')
+    git(folder, 'add', '-f', 'allowed.py')
+    git(folder, 'commit', '-qm', 'add disguised artifact')
+    git(folder, 'rm', 'allowed.py')
+    git(folder, 'commit', '-qm', 'remove disguised artifact')
+    assert invoke(folder).returncode == 0
+    assert invoke(folder, base).returncode == 1
+
+
+def security_scan(folder, base, env=None):
+    script = Path(guard.__file__).with_name('check_repository_security.py')
+    return subprocess.run([sys.executable, str(script), '--base', base], cwd=folder,
+                          env=env, text=True, capture_output=True, check=False)
+
+
+@pytest.mark.parametrize('event_base', ['', '0' * 40, '1' * 40, 'HEAD^'])
+def test_security_fallback_checks_all_commits_when_event_base_is_unusable(repo, event_base):
+    folder, _ = repo
+    (folder / 'capture.raw').write_text('synthetic\n')
+    git(folder, 'add', '.')
+    git(folder, 'commit', '-qm', 'add private artifact')
+    git(folder, 'rm', 'capture.raw')
+    git(folder, 'commit', '-qm', 'remove private artifact')
+    result = security_scan(folder, event_base)
+    assert result.returncode == 1
+    assert 'full accessible history (3 commits)' in result.stdout
+    assert 'non-public artifact path' in result.stdout
+
+
+def test_security_scan_rejects_shallow_checkouts(repo, tmp_path):
+    folder, base = repo
+    (folder / 'tracked.md').write_text('second commit\n')
+    git(folder, 'add', '.')
+    git(folder, 'commit', '-qm', 'second commit')
+    clone = tmp_path / 'shallow'
+    git(folder, 'clone', '-q', '--depth=1', folder.as_uri(), str(clone))
+    result = security_scan(clone, base)
+    assert result.returncode == 1
+    assert 'Full Git checkout required' in result.stdout
+
+
+def test_gitleaks_detects_intermediate_secret_without_exposing_value(repo):
+    if not shutil.which('gitleaks'):
+        pytest.skip('Gitleaks is installed and required by CI')
+    folder, base = repo
+    # Build a deterministic synthetic marker without storing a token literal in this source file.
+    marker = 'ghp' + '_' + '6FY1n7bE0HYqB3QKS8jp1XzT4R9d7Y7fd53N'
+    note = folder / 'note.md'
+    note.write_text(f'synthetic token = {marker}\n')
+    git(folder, 'add', '.')
+    git(folder, 'commit', '-qm', 'add synthetic token')
+    note.write_text('safe note\n')
+    git(folder, 'add', '.')
+    git(folder, 'commit', '-qm', 'remove synthetic token')
+    cleared = git(folder, 'rev-parse', 'HEAD')
+    note.write_text('unrelated follow-up\n')
+    git(folder, 'add', '.')
+    git(folder, 'commit', '-qm', 'safe follow-up')
+
+    for event_base in (base, '0' * 40):
+        result = security_scan(folder, event_base)
+        assert result.returncode == 1
+        assert 'Gitleaks detected' in result.stdout
+        assert marker not in result.stdout + result.stderr
+
+    result = security_scan(folder, cleared)
+    assert result.returncode == 0, result.stdout
+    assert 'incoming history (1 commits)' in result.stdout
+    assert 'Gitleaks passed' in result.stdout
