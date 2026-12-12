@@ -1,0 +1,54 @@
+name: Integration checks
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python and regression checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      KRX_PRIVATE_DIR: ''
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630cafa4414031fd740aeb683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+      - name: Check tracked paths and committed changes for secrets
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          MERGE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          base="${PR_BASE:-${MERGE_BASE:-${PUSH_BEFORE:-}}}"
+          if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]]; then
+            base="$(git rev-parse HEAD^)"
+          fi
+          python scripts/check_public_paths.py "$base"
+          tool_dir="$(mktemp -d)"
+          curl -fsSL --retry 3 https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz -o "$tool_dir/gitleaks.tar.gz"
+          printf '%s  %s\n' a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb "$tool_dir/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$tool_dir/gitleaks.tar.gz" -C "$tool_dir" gitleaks
+          "$tool_dir/gitleaks" git --redact --no-banner --log-opts="$base..HEAD" .
+          git diff --check "$base" HEAD
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.9'
+      - name: Install locked dependencies and Chromium
+        run: |
+          uv sync --locked --extra pilot --extra test
+          uv run --no-sync playwright install --with-deps chromium
+      - name: Run contract, persistence, bias, replay, and dashboard tests
+        run: uv run --no-sync python -m pytest -q
