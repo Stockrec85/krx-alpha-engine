@@ -13,12 +13,19 @@
 
 승인된 Issue에서 범위·소유자·완료 기준을 정한다. 최신 `develop`에서 브랜치를 생성하고 작업별 PR을 `develop`에 연다. 계약 변경은 별도 Issue에서 producer와 consumer가 함께 검토한다. 통합 결과는 release 브랜치로 묶고 검증된 PR을 `main`에 올린다. 두 대상 브랜치에서 CI 통과와 담당 리뷰를 확인한다. 문서·계약·변경 이력은 관련 PR과 함께 갱신한다.
 
-## GitHub 권한 및 대체 통제
+## 브랜치 보호 및 공식 승인
 
-공개 저장소는 GitHub Free에서도 보호 브랜치를 사용할 수 있다. 현재 연결의 관리자 권한이 없어 보호 적용은 **BLOCKED**다. 마지막 확인에서 `main`과 `develop`은 미보호였고 상세 조회는 HTTP 403이었다.
+`main`과 `develop`에 Ruleset 29395042가 활성화되어 있다. PR, 유효한 GitHub 승인 1건, 최신 기준 브랜치와 필수 검사 `Python and regression checks`의 통과가 필요하다. 신규 변경 시 기존 승인을 무효화하며 강제 푸시와 브랜치 삭제를 차단한다. 보호 규칙은 Owner 관리 범위다. [Ruleset](https://github.com/Stockrec85/krx-alpha-engine/rules/29395042) · [GitHub 보호 브랜치 안내](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
 
-Owner 또는 관리자는 저장소 **Settings → Rules → Rulesets**에서 활성 브랜치 규칙을 만들고 `main`·`develop`을 대상으로 선택한다. **Require a pull request before merging**, 승인 1건 이상, 필수 상태 검사 **Python and regression checks**, force push 및 삭제 차단을 설정한다. 직접 변경이 가능한 bypass 권한도 검토한다. 적용 후 대상 브랜치와 필수 검사가 활성화됐는지 확인한다.
+Stockrec85와 playage85는 같은 Project Owner가 관리한다. 공식 검증과 승인 순서는 아래와 같다.
 
-적용 전에는 작업자 브랜치만 쓰고, 통합 담당자가 CI 결과와 독립 리뷰를 확인한 뒤 GitHub PR로 병합한다. 이 절차는 운영 통제이며 GitHub의 직접 푸시를 기술적으로 차단하는 보호 규칙은 관리자 설정을 통해 활성화한다. [GitHub 보호 브랜치 안내](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
+1. Codex 개발 및 자체 테스트
+2. Claude 독립 기술 QA
+3. GPT PM 검토
+4. 승인 대상 HEAD의 GitHub Actions 필수 CI
+5. Project Owner의 공식 GitHub 승인
+6. Project Owner의 별도 최종 병합 승인
+
+공식 GitHub 승인은 Owner 결정으로 기록하고, 독립 기술 검증은 Claude의 검토 증빙으로 기록한다. 병합 직전에 검토한 HEAD, 대상 브랜치, 승인, 필수 CI 및 보호 상태를 대조한다. 변경된 HEAD는 증분 재검토와 유효 승인이 필요하다. 코드 소유자 승인과 신뢰 기준 검사기는 별도 G1 설계 대상이다. [Quality Gate Register](QUALITY_GATE_REGISTER.md)
 
 모든 PR에는 Issue 링크, 변경 파일과 테스트, 실데이터 결과, 데이터셋 ID 또는 미검증 이유, 의존성 및 다음 작업을 기록한다. [제출 양식](HANDOFF.md)
