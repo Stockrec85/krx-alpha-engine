@@ -43,9 +43,16 @@ def indexed_entries():
         yield path, mode if stage == b'0' else b'unmerged', blob
 
 
-def historical_entries(revisions):
-    commits = git_output('rev-list', *revisions)
-    changes = git_output(
+def tree_entries(tree, git):
+    for entry in git('ls-tree', '-r', '-z', tree).split(b'\0')[:-1]:
+        metadata, path = entry.split(b'\t', 1)
+        mode, _, blob = metadata.split()
+        yield path, mode, blob
+
+
+def historical_entries(revisions, git=git_output):
+    commits = git('rev-list', *revisions)
+    changes = git(
         'diff-tree', '--stdin', '--root', '-r', '-m', '--no-commit-id',
         '--raw', '--no-abbrev', '-z', '--no-renames', '--diff-filter=ACMRT',
         input=commits,
@@ -98,9 +105,7 @@ def is_text(contents):
     return b'\0' not in contents
 
 
-def verify_paths(revisions=()):
-    indexed = set(indexed_entries())
-    entries = indexed.union(historical_entries(revisions) if revisions else ())
+def verify_entries(entries, git):
     blocked = set()
     invalid_example = False
     checked = {}
@@ -114,13 +119,21 @@ def verify_paths(revisions=()):
         is_example = name == ENV_EXAMPLE
         key = blob, is_example
         if key not in checked:
-            contents = git_output('cat-file', 'blob', blob.decode('ascii'))
+            contents = git('cat-file', 'blob', blob.decode('ascii'))
             checked[key] = valid_env_example(contents) if is_example else is_text(contents)
         if not checked[key]:
             if is_example:
                 invalid_example = True
             else:
                 blocked.add(raw_path)
+
+    return blocked, invalid_example
+
+
+def verify_paths(revisions=()):
+    indexed = set(indexed_entries())
+    entries = indexed.union(historical_entries(revisions) if revisions else ())
+    blocked, invalid_example = verify_entries(entries, git_output)
 
     if any(path == ENV_EXAMPLE.encode() for path, _, _ in indexed):
         example = Path(ENV_EXAMPLE)

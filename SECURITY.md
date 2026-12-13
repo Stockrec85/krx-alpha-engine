@@ -18,3 +18,14 @@
 - 정상 PR, 병합 대기열과 푸시는 확인된 조상 SHA 이후 커밋을 검사한다. 기준이 비어 있거나 0이거나 확인할 수 없으면 HEAD 및 로컬에 가져온 모든 참조에서 도달 가능한 이력을 검사한다. GitHub Actions의 수동 실행과 로컬에서 인자 없는 `python scripts/check_repository_security.py`는 전체 기준선 검사다. 로컬 실행 전 대상 원격 브랜치와 태그를 받아 검사 범위를 확인한다.
 - 두 검사는 중간 커밋에 추가된 뒤 제거된 파일도 확인한다. 얕은 체크아웃, Git 및 Gitleaks 실행 오류, 발견 결과는 모두 실패 처리한다. CI 출력에는 발견 내용과 경로를 싣지 않는다.
 - 검사에서 사용하지 않은 원격 참조, 참조되지 않는 Git 객체 및 기본 Gitleaks 규칙에 없는 공급처 키·계좌 형식은 검증 범위 밖이다. 작업 디렉터리의 비추적 파일, 허용된 UTF-8 문서에 붙여 넣은 원천 응답, 임의 인코딩은 별도 출처·내용 리뷰가 필요하다.
+
+
+## G1-B1 별도 검사 및 공개 Push 전 검증
+
+현재 GitHub CI와 보호 규칙을 유지한다. 별도 신뢰 검사 결과는 PM·Owner 승인 절차의 증빙이다. 신규 검사기의 최초 활성화에는 이전 보호 기준 검사, 격리 합성 회귀, CI, 독립 QA, PM·Owner 검토 및 병합 후 검증이 필요하다.
+
+- 승인된 Linux 설치에서 비특권 실행자가 깨끗한 환경의 절대 Python 경로로 `-I -S`를 사용해 보호된 `run_trusted_security.py`를 실행한다. 고정된 OS 관리 파일 `/etc/krx-alpha-engine/trusted-security.json`은 승인된 기준 ref/SHA·범위 ID 및 승인 범위 문서 SHA-256, Git/Python/Gitleaks 및 검사 파일·정책의 경로와 SHA-256, Gitleaks 버전을 기록한다. 모든 신뢰 파일과 상위 경로는 root 소유이고 그룹·기타 쓰기는 금지한다. 후보 경로와 환경 변수로 이를 재지정할 수 없다. root 실행은 거부한다. 경로 검사 모듈은 한 번 읽어 지문을 대조하고 같은 바이트를 실행한다. 실행 도구 및 정책 파일의 root 소유와 비특권 쓰기 금지는 운영 설치·활성화의 별도 승인 조건이다.
+- 승인자가 GitHub에서 대상 ref와 SHA, 후보 PR HEAD 및 Tree, 병합 후보의 두 부모와 Tree를 읽기 전용으로 대조한다. 승인 모드는 기준을 포함하는 최신 후보와 두 부모의 병합 Tree가 후보 HEAD Tree와 같은 경우를 검증한다. 후보는 완전한 로컬 Git bundle로 제공하며 신뢰 프로세스가 만든 새 bare 영역의 객체 데이터로만 읽는다. 실행 파일·워크트리·후보 설정·credentials·캐시를 사용하지 않는다.
+- 공개 push 전에 승인된 기존 기준 검사기로 새로 공개할 커밋 전체와 중간 이력, 파일의 출처를 로컬에서 확인한다. 비공개 자료는 후보 저장소와 분리한다. 로컬 hook 여부와 무관하게 대상 커밋과 Tree를 기록한다. PR 검사는 공개 전 예방을 대신할 수 없다.
+- `--mode approval`은 필수 검사 전부 성공 시 exit 0과 `approval_checks_passed=true`를 기록한다. `diagnostic` 성공은 exit 3과 `approval_checks_passed=false`다. 실패·미실행은 exit 1이다. 종료코드만으로 병합을 승인하지 않는다. JSON의 `official_metadata_verified`와 `approval_granted`는 항상 false다. 로컬 객체 대조와 GitHub PR·Owner 공식 승인 검토를 별도로 기록한다. 입력 파싱 오류는 구조화된 사유로 반환하며 원문·비밀값·비공개 경로·traceback은 출력하지 않는다.
+- 기준·후보·Tree·권한 범위·정책/검사기/도구 지문이 바뀌면 기존 증빙은 무효다. `--prior-evidence`는 바인딩 일치만 표시하고 모든 검사를 다시 실행한다. JSON 해시는 실행 주체의 진위를 보증하지 않는다. 운영 리뷰는 공식 HEAD와 기준을 다시 대조하고 별도의 CI·Claude·PM·Owner 증빙을 확인한다.
