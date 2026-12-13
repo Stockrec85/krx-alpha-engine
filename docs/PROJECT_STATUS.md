@@ -1,6 +1,6 @@
 # 통합 개발 현황 · 2026-12-13
 
-공식 운영 기준 `main`은 `5864b18c37145d640016b62bbb08351a43ab25a1`이고, 공식 통합 기준 `develop`은 `360fb3955769867306b4ca7f20ac046887bc585b`다. PR #2 병합 후 CI에서 129건이 통과해 PM이 **G0 PASS**를 승인했다. 양쪽 공식 브랜치는 Ruleset 29395042로 보호된다. [PR #2](https://github.com/Stockrec85/krx-alpha-engine/pull/2) · [CI 실행](https://github.com/Stockrec85/krx-alpha-engine/actions/runs/49070318557)
+공식 운영 기준 `main`은 `5864b18c37145d640016b62bbb08351a43ab25a1`이고, 공식 통합 기준 `develop`은 `360fb3955769867306b4ca7f20ac046887bc585b`다. PM은 Review 07 병합 결과와 병합 후 CI 129건 통과를 검토해 **G0 PASS**를 최종 승인했다. Review 08에서 그 결과를 공식 문서에 반영했다. 양쪽 공식 브랜치는 Ruleset 29395042로 보호된다. [PR #2](https://github.com/Stockrec85/krx-alpha-engine/pull/2) · [CI 실행](https://github.com/Stockrec85/krx-alpha-engine/actions/runs/49070318557)
 
 P0/P1 및 파생 3분봉은 별도 Feature Archive `bff886dc829319bdb9cc4cc74736e84635c8d7c3`에서 추적한다. 전략 성과·실데이터 재구축·정규 운영 승인은 각 Gate에서 별도로 관리한다. 공개 대시보드 JSON의 마지막 갱신일은 2026-12-05다. [Quality Gate Register](QUALITY_GATE_REGISTER.md) · [단계 정의](ROADMAP.md)
 

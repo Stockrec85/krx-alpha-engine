@@ -1,6 +1,6 @@
 # 통합 업무 배분
 
-이 문서는 팀 간 업무 경계를 요약한다. 개별 요구사항, 수용 기준, 증빙과 차단 상태는 [Quality Gate Register](QUALITY_GATE_REGISTER.md)에서 관리한다. G0는 통과했고 G1 구현은 별도 승인을 기다린다.
+이 문서는 팀 간 업무 경계를 요약한다. 개별 요구사항, 수용 기준, 증빙과 차단 상태는 [Quality Gate Register](QUALITY_GATE_REGISTER.md)에서 관리한다. G0는 통과했다. G1-A~C 이후 PM이 범위를 승인하면 G2·G5 오프라인 코드 및 합성 검증을 진행할 수 있다. G1-E 공식 Archive 통합은 별도 PR이다. [G1 단계](QUALITY_GATE_REGISTER.md#g1-세부-단계-및-선행-조건) · [기존 업무 ID 대응](QUALITY_GATE_REGISTER.md#기존-업무-id-대응)
 
 Codex는 핵심 개발·통합, Muse는 데이터 엔지니어링, Wilson은 퀀트 연구를 담당한다. Claude는 독립 기술 QA, GPT PM은 범위·검증 판단, Duet은 읽기 전용 운영 감시, Project Owner는 공식 승인과 운영 전환 결정을 맡는다.
 
