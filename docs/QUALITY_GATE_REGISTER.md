@@ -34,7 +34,7 @@ G1~G8과 공통 항목은 기존 증빙을 바탕으로 등록한 현재 판단�
 - **P05–P06**은 PM Review 05·06과 결과 보고서다. PR `3af8ce6 → be4da4a`, Archive `bff886d`. 코드 및 합성 검증의 SHA 범위다.
 - **P07–P08**은 Review 07 결과 검토의 G0 최종 승인과 Review 08의 공식 문서 반영을 뜻한다. **P08-A01**은 PM 운영 우선순위와 G1 단계·업무 ID 연결의 근거다. PR `be4da4a`, 병합 `360fb39`. 브랜치·Ruleset·CI는 GitHub 직접 확인 대상이다.
 - **C01**은 PM이 원본 SHA-256을 대조한 Claude Review 01이다. 검토 대상 PR #2 SHA는 `3af8ce606bb7dd880061effa8f03bd17d1aa1405`다. 당시 소스·패치 접근 차단으로 코드 판정은 BLOCKED였으며 공식 기준과 Archive는 당시 UNKNOWN이었다. **C02**는 Claude Review 02의 정적·합성 검토이며 `ea7a5a5` 및 `bff886d`가 대상이다. **C03**는 이전에 접수·검증한 Claude Review 03 및 재현 자료다. `be4da4a`, `bff886d`와 기준 `5864b18` 대조가 있다. 목록 대조·부분 실행·정적 검증과 Codex CI 증빙을 구분한다. **C04 / P08-A02**는 `abdddf0` 등록부의 독립 문서 QA와 PM 후속 지시를 뜻한다.
-- **C05 / P11-A01 / P12**는 Claude Review 05 원본, Codex의 Addendum 01 수정 증빙 및 PM Review 12 승인 범위를 가리킨다. C05 Addendum 01의 판정과 활성화 제한은 PR #9 Owner 리뷰에 기록되어 있다. C05 Addendum 01 원문과 QA05-O-1 상세는 검증 자료에서 미확보다.
+- **C05 / C05-A01 / P11-A01 / P12-A01**은 Claude Review 05 원본 및 Addendum 01, Codex 자체 수정 검증, PM의 범위 한정 종결을 가리킨다. C05-A01은 PR #9 수정 HEAD `1e42a79049900339744af7c68c201dd2eab65b32`, Tree `d97caf92688b289150b533b15fe0227eadfd76a1` 대상이다. 원본 지문과 검증 범위는 아래 증빙 기록에 연결한다.
 - **WIN**은 Owner의 Windows 합성 검증 영수증 요약이다. 운영 Git SHA 기반 설치는 미검증이다. **OPS**는 REC-01 합성 드릴 및 PM 운영 백로그, **MUSE**는 Muse 현황 제출 및 PM의 ENV-DATA-01 판정, **WILSON**은 초기 현황 및 PM이 인용한 RES-01 결과, **DUET**은 PM Review 05의 운영 감시 도입 보고다. 각 별도 환경의 실행 SHA가 확보되지 않은 경우 공란을 추정하지 않고 UNKNOWN으로 둔다.
 - 이 문서에는 비공개 원본을 포함하지 않는다. 출처 집합이 필요한 경우 각 행의 제출물과 접근 조건을 확인한다. [PM 관리 #1][i1] · [엔진 #3][i3] · [데이터 #4][i4] · [계약 #5][i5] · [운영 #6][i6] · [재구축 #7][i7]
 
@@ -71,14 +71,14 @@ G1~G8과 공통 항목은 기존 증빙을 바탕으로 등록한 현재 판단�
 | **Feature Archive 보존** · G1 | P02·P07 / bff886d | —/— | Codex / Claude 패치·Tree, PM·Codex 커밋 대응 | [#1][i1] | 기능 작업 원본과 패치 보존 | 보존 원본 및 검증용 패치 | Tree와 SHA-256으로 원본과 복원 일치<br>회귀·확인: 독립 작업본에 패치 적용 후 Tree 대조 | Codex/PM이 로컬 Git 객체에서 bff886d↔Tree 707bdb78182dceff4e2ba83733c842d65a1640e1 대조. C03은 패치 적용 및 Tree를 대조했고 원본 커밋 객체 연결은 미확인 | PASS | 없음<br>PASS는 코드·패치 정합성 범위다. 장기 독립 보존은 QA01-002의 별도 조건 |
 | **Feature Archive 통합 검증** · G1/G2/G5 | P05·C03 / bff886d+be4da4a | —/— | Codex·Muse / Claude | [#1][i1] · [#3][i3] · [#4][i4] | 보존 기능을 승인된 기준에 통합 | 공식 통합 G1-E는 G1-D 및 관련 데이터·체결·계약 조건 충족 또는 범위를 명시한 위험 수용·PM/Owner 승인 | 5분 호환, 3분 E2E, 명부·가용시각 회귀와 통합 SHA<br>회귀·확인: 합성 3분 E2E 및 전체 회귀 | 격리 조합 142건, 공식 통합 미수행 | BLOCKED | 기능 통합 PR<br>실데이터 승인 별도 |
 
-| **QA05-001** · G1-B1/G1-C | C05·P11-A01 / 2f8449f→1e42a79 | P3/P2 | Codex / Claude | [#1][i1] | 중첩 JSON 입력 실패 증빙 누락 | 합성 후보·prior·authority 기록 | C20/C26에서 구조화된 실패, 안정된 사유, 원문·traceback 비출력 및 승인 불가 | Codex Addendum 01 C20/C26 수정 전 2실패·수정 후 통과. PR #9 병합 및 CI 49109443465 | CONDITIONAL PASS | 결함의 코드 수정 통합<br>운영 독립 검증 범위 확인 |
-| **QA05-002** · G1-B1/G1-C | C05·P11-A01 / 2f8449f→1e42a79 | P3/P2 | Codex / Claude | [#1][i1] | 승인과 진단 성공 종료코드 동일 | 합성 하위 프로세스 실행 | 승인 성공 0, 진단 성공 3, 실패·미실행 1 및 JSON 상태 대조 | Codex Python 하위 프로세스 회귀. PR #9 병합 및 CI 49109443465 | CONDITIONAL PASS | 결함의 코드 수정 통합<br>신규 진단 소비자 계약 및 독립 재현 확인 |
-| **QA05-003** · G1-B1/G1-C | C05·P11-A01 / 2f8449f→1e42a79 | P3/P2 | Codex / Claude | [#1][i1] | 사유 코드·실제 권한 경계 회귀 부족 | 합성 fixture와 비특권 Linux 실행 | 정확 사유, Python 격리 플래그, 소유권·심볼릭 링크·쓰기 권한 시험 | Codex Addendum 01 단위·하위 프로세스·OS 메타데이터 시험. PR #9 병합 및 CI 49109443465 | CONDITIONAL PASS | 시험 수정 통합<br>운영 설치 전체의 OS 권한 경계는 별도 검증 |
-| **QA05-004** · G1-B1/G1-C | C05·P11-A01 / 2f8449f→1e42a79 | P3/P3 | Codex·Owner / Claude | [#1][i1] | 모듈 지문 확인 뒤 재읽기 | 승인된 Linux 권한 경계와 별도 운영 승인 | 동일 바이트로 지문 검증·실행 회귀. 운영에서 도구·정책·상위 경로 root 소유와 비특권 쓰기 금지 검증 | Codex 단일 읽기 회귀 및 PR #9 병합. 운영 권한 검증 대기 | CONDITIONAL PASS | 모듈 수정과 운영 권한 조건의 판정을 분리<br>운영 활성화 전 권한 대조 |
+| **QA05-001** · G1-B1/G1-C | C05-A01·P12-A01 / 1e42a79 | P3/P2 | Codex / Claude | [#1][i1] | 중첩 JSON 입력 실패 증빙 누락 | 합성 후보·prior 기록 | C20/C26 중첩 JSON 및 C23 잘못된 UTF-8에서 exit 1, 구조화 JSON, input_record_invalid, stderr 무출력 및 승인 불가 | C05-A01 C20/C26/C23 독립 재현 | PASS | 병합·활성화 비차단. 과대 정수 분류는 QA05-AD01-001에서 추적 |
+| **QA05-002** · G1-B1/G1-C | C05-A01·P12-A01 / 1e42a79 | P3/P2 | Codex / Claude | [#1][i1] | 승인과 진단 성공 종료코드 동일 | 합성 승인·진단 실행 | 승인 성공 0, 진단 성공 3, 진단 실패 1 및 JSON 승인 필드 대조 | C05-A01 C01/C02/C38 및 기존 CLI 차분 40/40 일치 | PASS | 병합·활성화 비차단. 종료코드만으로 병합 승인하지 않음 |
+| **QA05-003** · G1-B1/G1-C | C05-A01·P12-A01 / 1e42a79 | P3/P2 | Codex / Claude | [#1][i1] | 사유 코드·실제 권한 경계 회귀 부족 | 합성 fixture와 비특권·root 재실행 | 정확 사유, Python -I -S, 소유권·심볼릭 링크·쓰기 권한 시험 및 의도된 root skip 확인 | C05-A01 §3.1·§4 두 환경 실패 0건. skip은 아래 증빙 기록 참조 | PASS | 시험 범위 종결. 운영 권한 경계와 전체 독립 회귀는 G1-C 별도 검증 |
+| **QA05-004** · G1-B1/G1-C | C05-A01·P12-A01 / 1e42a79 | P3/P3 | Codex·Owner / Claude | [#1][i1] | 모듈 지문 확인 뒤 재읽기 | 보호된 합성 신뢰 루트 | 같은 모듈 바이트로 지문 검증 및 실행. pin 불일치 시 실패 | C05-A01 단일 읽기 검토와 C40 모듈 pin 불일치 및 C39 도구 부재 확인 | PASS | 모듈 범위 종결. 운영 도구·정책·상위 경로 root 소유와 비특권 쓰기 금지는 G1-C 및 활성화 전에 검증 |
 | **QA05-005** · G1-B1/G1-C | C05·P11-A01·P12 / 2f8449f→674a7d9 | P3/P2 | Codex·PM / Claude | [#1][i1] | 후보 입력과 실행의 자원 상한 | 승인 Linux에서 대상 규모·실행 자원 측정 및 PM 상한 승인 | bundle·blob·객체 수·시간·RSS 한계, 초과 사유와 자식 종료·정리 시험. batch 처리 결과 정합성 검토 | C05 합성 측정만 확인. 운영 상한 미승인 | REWORK | 운영 활성화 차단<br>코드 통합 한정 위험 수용 |
-| **QA05-006** · G1-B1/G1-B2 | C05·P11-A01·P12 / 2f8449f→674a7d9 | P3/P2 | Codex·PM·Owner / Claude | [#1][i1] | 공식 PR 메타데이터 미대조 표시 누락 | 승인 대상에 대한 읽기 전용 공식 GitHub 대조 | 로컬 결과의 false 고정 및 조작된 prior 무시. 외부 검토·증빙·승인은 별도 기록과 기준 변경 시 재검증 | PR #9에서 표시 수정 통합. GIT_WORKFLOW.md에 B2-1 외부 기록 계약 제안 | CONDITIONAL PASS | 표시 수정과 공식 대조 절차 검증을 분리<br>후속 실제 승인 경로 검증 |
-| **QA05-AD01-001** · G1-B1/G1-C | C05 Addendum 01·P12 / 1e42a79 | 미확인/미확인 | Codex·PM / Claude | [#1][i1] | 원본 ID AD01-001. 상세와 원문 심각도 미확보 | C05 Addendum 01 원문 및 증빙 확보 | 원문·기준·수용 조건을 대조하고 후속 회귀·판정을 연결 | PR #9 Owner 리뷰에서 활성화 전 해결 항목으로 확인 | REWORK | 운영 활성화 차단<br>Review 04 문서 AD01-001과 별개 |
-| **QA05-O-1** · G1-C | C05 Addendum 01·P12 / 상세 기준 미확인 | 미확인/미확인 | Codex·PM / Claude | [#1][i1] | 관찰 ID를 보존. 원문 상세 미확보 | 원문과 적용 SHA 확인 | 관찰 근거·관련 관리 ID·승인 영향 확정 | P12 등록 지시. 직접 검증 자료 미확보 | UNKNOWN | 활성화 영향 판단 보류<br>원문 확인 후 기존 항목과 관계 확정 |
+| **QA05-006** · G1-B1/G1-B2 | C05-A01·P12-A01 / 1e42a79 | P3/P2 | Codex·PM·Owner / Claude | [#1][i1] | 공식 PR 메타데이터 미대조 표시 누락 | 공식 대조가 없는 합성 실행과 조작된 prior | official_metadata_verified=false, approval_granted=false, external_review=null 고정 | C05-A01 C37 및 회귀. B2-1 외부 기록 계약은 GIT_WORKFLOW.md 참조 | PASS | 미검증 표시 범위 종결. 공식 GitHub 외부 대조와 승인 경로는 G1-B2 및 G1-C 별도 검증 |
+| **QA05-AD01-001** · G1-B3/G1-C | C05-A01·P12-A01 / 1e42a79 | P3/P3 | Codex·PM / Claude | [#1][i1] | 원본 AD01-001. 과도한 정수 자릿수의 ValueError가 trusted_input_or_tool_unavailable로 분류됨 | G1-B3 또는 활성화 전 승인된 구현 | C36 합성 회귀에서 input_record_invalid로 분류하고 exit 1, 구조화 JSON, stderr 무출력, 승인 없음 유지 | C05-A01 C36에서 기존 fail-closed 유지 및 사유 코드 불일치 확인 | REWORK | 운영 활성화 차단. PR 병합 비차단<br>QA05-001·B1-QA-07 관련. Review 04 문서 AD01-001과 별개 |
+| **QA05-O-1** · G1-C | C05-A01·P12-A01 / 1e42a79 | 관찰/P3 | Codex / Claude | [#1][i1] | 원본 O-1. 실제 launcher 시험 후 scripts/__pycache__/에 bytecode 캐시 생성 | 하위 프로세스 시험 정비 범위 승인 | -B 적용 가능성을 검토해 시험 동작 유지와 캐시 미생성 확인 | C05-A01 §5에서 root 시험의 캐시 관찰 확인. pin된 검사 모듈 실행 경계에 영향 없음 | REWORK | 테스트 환경 개선 후보<br>병합·운영 활성화 비차단 |
 
 ## 데이터·백테스트와 Forward
 
@@ -195,11 +195,11 @@ G1~G8과 공통 항목은 기존 증빙을 바탕으로 등록한 현재 판단�
 
 ## 등록 집계
 
-등록 행 129개, PASS 12개, 미종결 117개. 관리 표기 129개는 중복이 없다. 이전 121행·미종결 109행에서 QA05 관련 8행이 추가됐다. 삭제 행·기존 상태 전환은 없다. 이 수에는 명시적 별칭(검사기 자체 변경 통제, QA01-001, QA02-006, DR-1/2/3/4, 무인 운영 및 실패 알림)과 표기 없이 근거를 공유하는 관련 행이 포함된다. 세부 처분·기존 업무·QA04 대응표는 등록 행 수에서 제외한다. 이 집계는 고유 코드 결함 수나 프로젝트 완료율을 나타내지 않는다.
+등록 행 129개, PASS 17개, 미종결 112개. 공식 121행의 ID를 유지한다. 최초 갱신안 129행 대비 신규·삭제 ID는 없다. P12-A01에서 코드 결함 5건은 CONDITIONAL PASS에서 PASS로, O-1은 확인된 비차단 개선으로 UNKNOWN에서 REWORK로 전환했다. 명시적 별칭과 증빙을 공유하는 관련 행은 관리 행에 포함한다. 세부 처분·기존 업무·QA04 대응표는 등록 행 수에서 제외한다. 이 집계는 고유 코드 결함 수나 프로젝트 완료율을 나타내지 않는다.
 
 | CONDITIONAL PASS | REWORK | BLOCKED | UNKNOWN | MISSING |
 |---:|---:|---:|---:|---:|
-| 33 | 43 | 16 | 10 | 15 |
+| 28 | 44 | 16 | 9 | 15 |
 
 ## G1 세부 단계 및 선행 조건
 
@@ -267,13 +267,15 @@ PM P1의 적용 이유는 QA03-B04의 공식 성과 출력, QA03-B05의 공용 �
 | Claude Review 01 | `92cb6fee99e0c6ca0f00e5cd16911a4bb7619e53d24090d7eefc5b642719b4f2` | PR #2 `3af8ce6` 대상, 당시 소스 접근 BLOCKED 및 공식·Archive UNKNOWN 유지. |
 | Claude Review 02 | `3097365855cf584a2676d552c73b6720f08850270b9fa7e4d137e78fdd4a7241` | PM·Codex 해시 일치. |
 | Claude Review 03 | `deec57928b51a592a6fce842bc81886bf11654b4d4bf95dadb42c5240fed0933` | PM·Codex 해시 일치. |
-| Claude Review 05 | PM 대조 해시 미확인 | Codex가 제공된 원본과 재현 ZIP을 보존했다. Addendum 01 원문은 미확보이며 승인 범위는 PR #9의 리뷰로 확인했다. |
+| Claude Review 05 | PM 대조 해시 미확인 | Codex가 제공된 원본과 재현 ZIP을 보존했다. Addendum 01은 아래에 별도 대조 기록했다. |
+
+**Claude Review 05 Addendum 01 (C05-A01).** 원본 보고서 SHA-256 `1ba58aba0af47a37a0de5c88b0471b175d62cc8e4b57bf7c9546d0af9881b36b` 및 재현 ZIP SHA-256 `2d6dc2c8b8b7d407ac18198ba42639b338435a93de2d911d12bcc5af6a5d287a`를 PM 제공값과 대조했다. ZIP CRC도 확인했다. 독립 재실행 결과는 비특권 79 PASS / 0 FAIL / 2 SKIP 및 root 77 PASS / 0 FAIL / 4 SKIP다. 공통 skip 2건은 실제 Gitleaks 부재, root 추가 2건은 의도된 launcher 성공 경로 제외다. namespace 44건 중 42건이 최초 기대와 일치했고 QA 측 구성 오류 2건은 수정 재시험에서 기대와 일치했다. 기존 CLI 차분 40/40 일치와 기존 결함 5건 해소를 확인했다. 실제 Gitleaks 독립 실행은 BLOCKED이고 전체 166건 독립 재현은 미확보다. Codex·CI의 실제 Gitleaks 및 166건 통과는 별도 실행 증빙이다.
 
 Review 01 원문 심각도는 QA01-001~006 순서로 P1·P1·P2·P2·P2·P3이다. 최초 검토에서 확인한 결함과 후속 코드 접근 후 재평가를 분리한다.
 
 **PR #2 잔여 위험 수용 기록.** Owner `Stockrec85`는 2026-12-13 13:25:48 KST에 검토 대상 `be4da4ae6c65f1967e61491c5a47d88aa24ca396`의 문서화된 잔여 위험을 거버넌스·CI 통합에 한해 승인했다. 근거는 Codex Review 05/06, Claude Review 03 조건부 통과, GPT PM 검토, Actions 및 보호 확인이다. 승인 메시지에는 만료일이 없다. 대상 SHA·범위가 달라지거나 후속 Gate에서 해당 위험을 다루는 시점에 재검토한다. Feature Archive·실데이터·성과·운영에 대한 새로운 수용 기록은 별도로 관리한다. [Owner 승인 기록](https://github.com/Stockrec85/krx-alpha-engine/pull/2#pullrequestreview-6317637874)
 
-**PR #9 잔여 위험 수용 기록.** Owner `Stockrec85`는 `1e42a79049900339744af7c68c201dd2eab65b32`의 코드·문서 통합을 승인했다. Claude Review 05 및 Addendum 01과 PM 판정은 CONDITIONAL PASS로 기록됐다. 실제 Gitleaks 독립 재현 제한의 수용 범위는 이 통합에 한정한다. QA05-005 및 QA05-AD01-001은 운영 활성화 전에 해소하고 QA04-008의 독립 실행 제한은 G1-C에서 재검토한다. [Owner 승인 기록](https://github.com/Stockrec85/krx-alpha-engine/pull/9#pullrequestreview-6319701449)
+**PR #9 잔여 위험 수용 기록.** Owner `Stockrec85`는 2026-12-13 21:24:09 KST에 후보 `1e42a79049900339744af7c68c201dd2eab65b32`를 GitHub 리뷰 6319701449로 승인했다. 별도 최종 병합 승인은 PM이 확인했다. 2026-12-13 21:27:19 KST에 merge commit `674a7d952c1b803e8c87ea6ceb84f204bbeb2c99`로 통합됐다. Claude Review 05 및 Addendum 01의 CONDITIONAL PASS, PM 검토와 GitHub CI가 수용 근거다. 실제 Gitleaks 독립 재현 제한은 코드·문서 통합에 한해 수용했다. 운영 신뢰 기준 활성화, Feature Archive 통합 및 실데이터 승인은 각각 별도다. QA05-005 및 QA05-AD01-001을 활성화 전 해소하고 QA04-008과 수용 범위를 G1-C 및 활성화 전에 재검토한다. [Owner 승인 기록](https://github.com/Stockrec85/krx-alpha-engine/pull/9#pullrequestreview-6319701449)
 
 ## G1 단계 배정과 승인 기록
 
@@ -289,7 +291,7 @@ Review 01 원문 심각도는 QA01-001~006 순서로 P1·P1·P2·P2·P2·P3이�
 
 ## Claude Review 04 대응
 
-아래 항목은 문서 정정 반영 상태다. 최신 HEAD에 대한 Claude 증분 독립 QA는 대기 중이며, 코드·운영 개선의 구현·검증은 본표의 기존 상태를 따른다.
+Review 04 Addendum 01의 PR #8 문서 독립 QA는 완료됐으며 PM Review 09에서 PASS를 확인했다. 아래 표는 당시 정정 범위다. PR #10 B2-1 및 이번 관리대장 개정의 Claude 독립 QA는 별도 대기 중이다. 각 코드·운영 개선은 본표의 상태를 따른다.
 
 | 발견 ID | Claude / PM | 문서 정정 범위 |
 |---|---|---|
@@ -315,7 +317,7 @@ Review 04 Addendum 01 문서 후속 사항은 AD01-001(QA02-008 참조 보완), 
 
 ## 확보 대기 자료
 
-- Claude Review 05 Addendum 01 원문, QA05-AD01-001의 세부 수용 기준과 QA05-O-1의 원문·증빙. PM 및 Owner가 확인한 판정·제한과 원문 세부 검증을 구분한다.
+- QA04-008 실제 Gitleaks 독립 실행과 전체 166건 독립 재현, 운영 root 권한·도구·정책 검증, 공식 메타데이터 외부 대조, CODEOWNERS 및 플랫폼 강제 검증. G1-B3~B6 후속 개선은 별도 승인하며 운영 신뢰 기준 활성화는 BLOCKED다.
 
 - Wilson RES-01 최종 수정본, 전체 독립 검토 원본과 원래 QA ID, 코드 SHA, manifest, 승인된 원천 또는 독립 재현용 스냅샷. PM Review 02에 열거된 탐색 연구 결함 열 건은 모두 등록했다.
 - Muse ENV-DATA-01 세부 영수증 및 ENV-DATA-02 제출물. PM 판정과 1차 현황 보고는 확보했다.
