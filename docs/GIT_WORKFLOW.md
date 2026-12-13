@@ -38,3 +38,25 @@ Stockrec85와 playage85는 같은 Project Owner가 관리한다. 공식 검증�
 G1-B1의 최초 도입 PR은 이전 보호 기준 검사, 신규 검사기의 격리 회귀, 기존 필수 GitHub CI, Claude 독립 QA, PM 검토, Owner 공식 승인 및 별도 병합 승인 순서를 따른다. 새 검사 결과로 기준이 자동 전환되지 않으며 병합 후 CI와 실제 Tree를 확인한 뒤 승인된 기준 전환만 적용한다. 실행 증빙과 외부 결정은 구분한다. [보안 검사 절차](../SECURITY.md)
 
 별도 검사기 결과의 `official_metadata_verified=false`는 로컬 객체와 제출된 후보 정보만 확인했음을 뜻한다. Owner 승인과 공식 PR·HEAD·기준 및 실제 병합 대상 Tree를 검토 기록에서 별도로 대조한다. 승인 모드 성공(exit 0)과 진단 모드 성공(exit 3)을 구분하고 JSON의 모드·검사 상태·바인딩과 외부 승인까지 확인한다.
+
+## 코드 소유권 도입과 변경 승인
+
+B2-1은 `.github/CODEOWNERS`의 정확 경로를 허용한다. 해당 정책이 대상 브랜치의 승인된 기준이 된 뒤 별도 B2-2 PR에서 파일 도입을 검토한다. GitHub는 PR의 **대상 브랜치**에서 `.github/CODEOWNERS`, 루트 `CODEOWNERS`, `docs/CODEOWNERS` 순으로 첫 파일을 적용한다. 경로 매칭은 대소문자를 구분하며 같은 파일에 일치하는 규칙이 여럿이면 마지막 규칙이 적용된다. 대체 파일이 남아 있으면 기본 위치를 삭제할 때 통제가 바뀔 수 있다. 도입·변경·삭제에서 세 위치와 일치 규칙을 함께 검토한다. [GitHub CODEOWNERS 안내](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners)
+
+| 후속 보호 대상 | 현재 기준과 검토 범위 |
+|---|---|
+| `/.github/CODEOWNERS`, `/CODEOWNERS`, `/docs/CODEOWNERS` | 세 파일 모두 현재 없음. 첫 경로만 도입 후보이며 세 경로의 추가·수정·삭제를 통제 대상으로 검토한다. |
+| `/.github/workflows/`, `/.github/actions/` | `ci.yml`은 기존 파일. 로컬 액션 디렉터리는 후속 변경을 대비한 보호 범위다. |
+| `/scripts/run_trusted_security.py`, `/scripts/check_public_paths.py`, `/scripts/check_repository_security.py` | 기존 런처, 허용 목록, 이력 검사기. 별도 탐지 설정이나 경로 정책은 승인된 정확한 경로만 후속 규칙으로 지정한다. |
+| `/SECURITY.md`, `/docs/GIT_WORKFLOW.md`, `/pyproject.toml`, `/uv.lock` | 기존 보안 절차·의존성 파일. 실행 환경, 정책 변경 권한과 잠금 변경의 영향을 함께 검토한다. |
+| `/tests/test_repository_security.py`, `/tests/test_public_paths.py`, `/tests/fixtures/synthetic/` | 두 기존 회귀 파일 및 승인된 합성 fixture의 후속 보호 범위. fixture 공개 허용은 개별 정확 경로로 별도 검토한다. |
+
+B2-3에서 `develop`과 `main` 각각의 기준 파일, 코드 소유자의 명시적 쓰기 권한, 자기 PR 승인 제한과 실제 리뷰 요청을 확인한다. `playage85` 작성 PR에서 `Stockrec85`의 일반 Owner 승인은 PR #9에서 확인됐다. 코드 소유자 승인은 기준 브랜치에 파일이 생긴 뒤 별도로 검증한다. `Stockrec85` 작성 PR에도 유효한 승인자를 확보한 뒤 B2-4에서 Owner가 강제 여부를 결정한다. 같은 Owner의 두 계정 간 승인은 공식 Owner 결정으로만 기록한다.
+
+이번 단계의 Ruleset은 기존 `Python and regression checks`를 강제하며 코드 소유자 승인과 별도 신뢰 검사 결과는 아직 강제하지 않는다. B2-5에서 설치된 검사 제공자의 자격, 필수 검사 출처·대상 SHA 및 실패 시 병합 차단을 검증한다. Owner는 **Settings → Rules → Rulesets → 29395042**에서 대상 브랜치, Active, Require review from Code Owners, 승인 수와 필수 검사·제공자를 확인하고 **Settings → Collaborators**에서 두 계정의 역할을 확인할 수 있다. 설정 변경은 별도 승인 후 진행한다. [GitHub Ruleset 안내](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
+
+## 공식 GitHub 대조 기록
+
+검토자는 GitHub의 공식 저장소와 PR 번호, 대상 브랜치, 현재 기준 SHA, 후보 HEAD와 Tree, 검토한 병합 대상 Tree를 대조한다. 병합 후보의 부모가 해당 기준과 후보이며 Tree가 승인 범위와 일치하는지 확인한다. 검토 기록에는 검사 증빙 SHA-256, 필수 CI Run·Job ID 및 성공한 SHA, 검토 주체, 최신 HEAD의 Owner 승인 리뷰 ID, Owner의 별도 최종 병합 승인 참조, UTC 확인 시각과 적용 범위를 남긴다.
+
+병합 직전에 다시 대조한다. 기준·후보·Tree·검사 지문·승인 범위가 달라지거나 공식 대조를 완료할 수 없으면 기존 기록으로 병합을 승인하지 않는다. 변경된 범위를 다시 검사하고 필요한 리뷰와 승인을 받는다. 로컬 검사기의 `official_metadata_verified=false` 계약은 유지한다. 외부 기록은 별도로 작성하며 이 단계의 검사기는 상태 게시나 GitHub 인증을 수행하지 않는다.

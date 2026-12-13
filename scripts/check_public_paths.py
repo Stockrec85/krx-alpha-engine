@@ -23,6 +23,7 @@ PUBLIC_FILES = {
     '.gitignore', '.nojekyll', 'uv.lock', 'pyproject.toml', 'config/data_sources.yaml',
     'data/project_status.json', 'data/data_source_status.json',
     'data/backtest_summary.json', 'data/availability_summary.json',
+    '.github/CODEOWNERS',
 }
 # Add exact relative paths under tests/fixtures/synthetic only after PR review.
 APPROVED_SYNTHETIC_FIXTURES: frozenset[str] = frozenset()
