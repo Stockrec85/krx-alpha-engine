@@ -30,6 +30,20 @@ Stockrec85와 playage85는 같은 Project Owner가 관리한다. 공식 검증�
 
 모든 PR에는 Issue 링크, 변경 파일과 테스트, 실데이터 결과, 데이터셋 ID 또는 미검증 이유, 의존성 및 다음 작업을 기록한다. [제출 양식](HANDOFF.md)
 
+## 품질 종결 프로세스
+
+1. **No Lost Findings**. 발견 시 고유 ID, 원본과 대상 SHA를 [Quality Gate Register](QUALITY_GATE_REGISTER.md)에 기록한다. 중복은 원래 ID에 연결하고 관찰과 확정 결함을 구분한다.
+2. **No Silent Closure**. 상태 전이, 범위, 변경 사유, 증빙 및 판정자를 남긴다. 요구사항 폐기·적용 제외는 원본 ID와 근거를 남기고 별도 Owner 승인을 기록한다. PASS 항목에서 실패나 회귀가 확인되면 재개방한다.
+3. **No Unassigned Issues**. 미종결 항목의 개선 담당자, 개선 Gate, 독립 검토자를 지정한다. 장애를 제거할 권한이 다른 주체에게 있으면 그 책임자와 필요한 결정·환경·재개 조건을 연결한다.
+4. **No Gate Bypass**. 병합, 개별 결함 PASS, Gate 완료 및 운영 활성화의 승인 범위를 분리한다. 한정 위험 수용은 적용 범위·승인자·재검토 조건을 기록하며 PASS 전환의 증빙으로 사용하지 않는다.
+5. **Regression Protection**. 수정·장애 해소 전 수용 기준과 필수 회귀 범위를 확정하고, 영향받는 기존 회귀를 보존한다. 자체 시험과 필수 CI의 HEAD·환경·결과 및 실패·건너뜀 사유를 기록한다.
+6. **Evidence-Based Closure**. 담당자가 수정·장애 해소 증빙을 제출하고 Claude가 지정 범위를 독립 검증한다. GPT PM이 수용 기준과 증빙을 대조한 뒤 해당 범위의 Owner 승인을 거쳐 관리대장을 갱신한다. 조건 미충족 항목은 REWORK 또는 BLOCKED 등 실제 상태로 유지한다.
+7. **Final Reconciliation**. 요청 범위의 병합 전에는 등록 누락, 담당자, 회귀·독립 검증, 미해결 차단 사항과 최신 HEAD 승인을 대조한다. 실전 승인 전에는 전체 관리대장의 필수 요건과 종료 근거를 다시 대조한다.
+
+처리 순서는 발견 등록 → 담당자·Gate 지정 → 수용 기준 확정 → 수정 또는 장애 해소 → 자체 회귀·CI → 독립 QA → GPT PM 검토 → 해당 범위의 Owner 승인 → 공식 관리대장 갱신이다. 코드 병합은 각각의 운영 승인과 별도로 기록한다.
+
+G8에서는 미해결 필수 운영 차단 항목이 하나라도 있으면 실전 운영을 보류한다. 실제 Gitleaks 독립 검증 없이는 관련 보안을 활성화하지 않는다. 공식 데이터 신뢰가 미확보면 공식 성과 승인을 보류하고, 독립 수익성 검증과 Forward Test가 미충족이면 실전을 승인하지 않는다. G8 실전 실행은 해당 증빙·잔여 위험을 최종 대조한 후 Owner의 별도 승인을 요구한다.
+
 
 ## 공개 Push와 신뢰 검사기 최초 도입
 
@@ -49,9 +63,12 @@ B2-1은 `.github/CODEOWNERS`의 정확 경로를 허용한다. 해당 정책이 
 | `/.github/workflows/`, `/.github/actions/` | `ci.yml`은 기존 파일. 로컬 액션 디렉터리는 후속 변경을 대비한 보호 범위다. |
 | `/scripts/run_trusted_security.py`, `/scripts/check_public_paths.py`, `/scripts/check_repository_security.py` | 기존 런처, 허용 목록, 이력 검사기. 별도 탐지 설정이나 경로 정책은 승인된 정확한 경로만 후속 규칙으로 지정한다. |
 | `/SECURITY.md`, `/docs/GIT_WORKFLOW.md`, `/pyproject.toml`, `/uv.lock` | 기존 보안 절차·의존성 파일. 실행 환경, 정책 변경 권한과 잠금 변경의 영향을 함께 검토한다. |
+| `/docs/QUALITY_GATE_REGISTER.md`, `/AGENTS.md`, `/.gitignore`, `/.github/pull_request_template.md` | QA06-003. B2-2 기본 보호 후보. 제외 시 사유·위험·PM 승인을 기록한다. |
 | `/tests/test_repository_security.py`, `/tests/test_public_paths.py`, `/tests/fixtures/synthetic/` | 두 기존 회귀 파일 및 승인된 합성 fixture의 후속 보호 범위. fixture 공개 허용은 개별 정확 경로로 별도 검토한다. |
 
 B2-3에서 `develop`과 `main` 각각의 기준 파일, 코드 소유자의 명시적 쓰기 권한, 자기 PR 승인 제한과 실제 리뷰 요청을 확인한다. `playage85` 작성 PR에서 `Stockrec85`의 일반 Owner 승인은 PR #9에서 확인됐다. 코드 소유자 승인은 기준 브랜치에 파일이 생긴 뒤 별도로 검증한다. `Stockrec85` 작성 PR에도 유효한 승인자를 확보한 뒤 B2-4에서 Owner가 강제 여부를 결정한다. 같은 Owner의 두 계정 간 승인은 공식 Owner 결정으로만 기록한다.
+
+B2-3 완료 전에는 GitHub의 CODEOWNERS 문법 오류 목록, 파일 크기, 지정 소유자의 권한과 실제 리뷰 요청을 확인한다(QA06-001). B2-4 강제 설정 전 승인 교착의 합법적 복구 절차와 담당 권한·사용 조건, 대상 SHA·시각·사유의 기록, 사후 검토 및 보호 복원 시험을 Owner 정책으로 확정한다(QA06-002).
 
 이번 단계의 Ruleset은 기존 `Python and regression checks`를 강제하며 코드 소유자 승인과 별도 신뢰 검사 결과는 아직 강제하지 않는다. B2-5에서 설치된 검사 제공자의 자격, 필수 검사 출처·대상 SHA 및 실패 시 병합 차단을 검증한다. Owner는 **Settings → Rules → Rulesets → 29395042**에서 대상 브랜치, Active, Require review from Code Owners, 승인 수와 필수 검사·제공자를 확인하고 **Settings → Collaborators**에서 두 계정의 역할을 확인할 수 있다. 설정 변경은 별도 승인 후 진행한다. [GitHub Ruleset 안내](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
 
