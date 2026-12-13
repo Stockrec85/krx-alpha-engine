@@ -26,6 +26,7 @@ CHECKS = ('public_paths', 'secret_history', 'incremental_diff')
 NOT_RUN = 'not_run'
 SUCCESS = 'success'
 FAILURE = 'failure'
+DIAGNOSTIC_SUCCESS_EXIT = 3
 
 
 class SecurityError(Exception):
@@ -70,23 +71,39 @@ def read_record(path):
         contents = stream.read(65537)
     if len(contents) > 65536:
         raise SecurityError('input_record_too_large')
-    value = json.loads(contents)
+    try:
+        value = json.loads(contents)
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+        raise SecurityError('input_record_invalid') from None
     if not isinstance(value, dict):
         raise SecurityError('input_record_invalid')
     return value
 
 
 def verify_pin(record):
-    path = protected_file(Path(record['path']))
-    digest = checksum(path)
+    try:
+        path = protected_file(Path(record['path']))
+        digest = checksum(path)
+    except FileNotFoundError:
+        raise SecurityError('trusted_pin_unavailable') from None
     if not DIGEST.fullmatch(record['sha256']) or digest != record['sha256']:
         raise SecurityError('trusted_pin_mismatch')
     return path
 
 
+def read_pinned_source(record):
+    path = protected_file(Path(record['path']))
+    source = path.read_bytes()
+    if not DIGEST.fullmatch(record['sha256']) or sha256(source).hexdigest() != record['sha256']:
+        raise SecurityError('trusted_pin_mismatch')
+    return source
+
+
 def load_authority():
-    if not sys.platform.startswith('linux') or not ISOLATED or os.geteuid() == 0:
+    if not sys.platform.startswith('linux') or not ISOLATED:
         raise SecurityError('isolated_linux_launcher_required')
+    if os.geteuid() == 0:
+        raise SecurityError('privileged_launcher_forbidden')
     authority = read_record(protected_file(AUTHORITY_FILE))
     if (type(authority['schema']) is not int or authority['schema'] != 1
             or authority['repository'] != OFFICIAL_REPOSITORY
@@ -98,13 +115,14 @@ def load_authority():
         raise SecurityError('authority_record_invalid')
 
     tools = {name: verify_pin(authority['tools'][name]) for name in TOOLS}
-    modules = {name: verify_pin(authority['scripts'][name]) for name in SCRIPTS}
+    launcher = verify_pin(authority['scripts']['run_trusted_security'])
     policy = verify_pin(authority['policy'])
     if (tools['python'] != Path(sys.executable).resolve()
             or tools['git'].name != 'git'
-            or modules['run_trusted_security'] != Path(__file__).resolve()):
+            or launcher != Path(__file__).resolve()):
         raise SecurityError('trusted_runtime_mismatch')
-    return authority, tools, modules['check_public_paths'], policy
+    guard_source = read_pinned_source(authority['scripts']['check_public_paths'])
+    return authority, tools, guard_source, policy
 
 
 def validate_snapshot(snapshot, authority, mode, git=None):
@@ -120,7 +138,11 @@ def validate_snapshot(snapshot, authority, mode, git=None):
     if git is None:
         return
     for commit in (snapshot.base, snapshot.head, snapshot.merge):
-        if git('cat-file', '-t', commit).strip() != b'commit':
+        try:
+            object_type = git('cat-file', '-t', commit).strip()
+        except SecurityError:
+            raise SecurityError('candidate_commit_unavailable') from None
+        if object_type != b'commit':
             raise SecurityError('candidate_commit_invalid')
     parents = git('show', '-s', '--format=%P', snapshot.merge).decode('ascii').split()
     head_tree = git('rev-parse', snapshot.head + '^{tree}').decode('ascii').strip()
@@ -141,7 +163,11 @@ def run_command(program, arguments, cwd, env, input=None, *, capture=True):
 
 
 def prepare_scan_repository(workspace, bundle, git_path):
-    if not stat.S_ISREG(bundle.stat().st_mode):
+    try:
+        mode = bundle.stat().st_mode
+    except OSError:
+        raise SecurityError('candidate_bundle_unavailable') from None
+    if not stat.S_ISREG(mode):
         raise SecurityError('candidate_bundle_invalid')
     git_dir = workspace / 'objects'
     git_dir.mkdir()
@@ -163,7 +189,10 @@ def prepare_scan_repository(workspace, bundle, git_path):
         return result.stdout
 
     git('init', '--bare', '--template=')
-    git('bundle', 'unbundle', str(bundle.absolute()))
+    try:
+        git('bundle', 'unbundle', str(bundle.absolute()))
+    except SecurityError:
+        raise SecurityError('candidate_bundle_import_failed') from None
     if git('rev-parse', '--is-shallow-repository').strip() != b'false':
         raise SecurityError('candidate_history_shallow')
     return git, git_dir, env
@@ -228,6 +257,7 @@ def build_evidence(mode, snapshot, authority, checks, reason, started_at, prior=
         'reason': reason, 'checks': checks, 'binding': binding, 'binding_sha256': fingerprint,
         'approval_checks_passed': mode == 'approval' and complete,
         'approval_granted': False,
+        'official_metadata_verified': False,
         'prior_binding_matches': (
             bool(fingerprint and prior.get('binding_sha256') == fingerprint
                  and prior.get('binding') == binding) if prior is not None else None),
@@ -249,13 +279,13 @@ def main():
     snapshot = authority = prior = None
     verified = False
     try:
-        authority, tools, module, policy = load_authority()
+        authority, tools, guard_source, policy = load_authority()
         snapshot = Snapshot(**read_record(args.candidate))
         validate_snapshot(snapshot, authority, args.mode)
         prior = read_record(args.prior_evidence) if args.prior_evidence else None
         # SourceFileLoader may use an unpinned bytecode cache. Execute the verified input directly.
         guard = ModuleType('trusted_public_paths')
-        exec(compile(module.read_bytes(), str(module), 'exec'), guard.__dict__)
+        exec(compile(guard_source, '<pinned check_public_paths>', 'exec'), guard.__dict__)
         with tempfile.TemporaryDirectory(prefix='krx-security-', dir='/tmp') as temp:
             git, git_dir, env = prepare_scan_repository(Path(temp), args.bundle, tools['git'])
             validate_snapshot(snapshot, authority, args.mode, git)
@@ -269,7 +299,9 @@ def main():
     evidence = build_evidence(args.mode, snapshot, authority, checks, reason, started, prior,
                               binding_verified=verified)
     print(json.dumps(evidence, sort_keys=True))
-    return 0 if evidence['status'] == SUCCESS else 1
+    if evidence['status'] != SUCCESS:
+        return 1
+    return DIAGNOSTIC_SUCCESS_EXIT if args.mode == 'diagnostic' else 0
 
 
 if __name__ == '__main__':
