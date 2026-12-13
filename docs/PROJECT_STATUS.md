@@ -1,6 +1,8 @@
-# 통합 개발 현황 · 2026-12-12
+# 통합 개발 현황 · 2026-12-13
 
-공식 기준은 GitHub `main`의 `5864b18c37145d640016b62bbb08351a43ab25a1`이다. 최신 P0/P1·파생 3분봉은 Codex 보존본에서 검증했으며 승인된 main 반영으로 집계하지 않는다. 공개 대시보드 JSON의 마지막 갱신일은 2026-12-05다. [문서별 단계 표현과 기준](ROADMAP.md) · [작업 환경 감사](INTEGRATION_AUDIT.md)
+공식 운영 기준 `main`은 `5864b18c37145d640016b62bbb08351a43ab25a1`이고, 공식 통합 기준 `develop`은 `360fb3955769867306b4ca7f20ac046887bc585b`다. PR #2 병합 후 CI에서 129건이 통과해 PM이 **G0 PASS**를 승인했다. 양쪽 공식 브랜치는 Ruleset 29395042로 보호된다. [PR #2](https://github.com/Stockrec85/krx-alpha-engine/pull/2) · [CI 실행](https://github.com/Stockrec85/krx-alpha-engine/actions/runs/49070318557)
+
+P0/P1 및 파생 3분봉은 별도 Feature Archive `bff886dc829319bdb9cc4cc74736e84635c8d7c3`에서 추적한다. 전략 성과·실데이터 재구축·정규 운영 승인은 각 Gate에서 별도로 관리한다. 공개 대시보드 JSON의 마지막 갱신일은 2026-12-05다. [Quality Gate Register](QUALITY_GATE_REGISTER.md) · [단계 정의](ROADMAP.md)
 
 상태는 `NOT_STARTED` → `IN_PROGRESS` → `IMPLEMENTED` → `UNIT_TEST_PASSED` → `INTEGRATION_TEST_PASSED` → `REAL_DATA_VALIDATED` → `COMPLETED` 순서로 검증 근거를 표시한다. `BLOCKED`는 선행 자료·권한·검증 조건으로 진행할 수 없는 항목이다. 각 행은 해당 범위의 상태다.
 
@@ -18,7 +20,7 @@
 | Phase 3 로컬 | 파생 3분봉 DB → 스냅샷 → 백테스트 | INTEGRATION_TEST_PASSED | 보존 브랜치의 모의 HTTP E2E와 5분봉 호환성 검증 |
 | Phase 3 로컬 | 키움 인증·파생 3분봉 실데이터 | BLOCKED | 읽기 전용 OAuth에서 `kiwoom_3`. 네이티브 3분봉 지원 및 파생 결과 미확인 |
 | Phase 2 확대 | 100종목 가격 커버리지 실측 | BLOCKED | 이번 환경에 승인된 데이터 경로와 전체 실측 결과가 제공되지 않음 |
-| REC-01 | 기존 Cloud DB·스냅샷 접근 | BLOCKED | 이전 예약 환경·볼륨의 읽기 권한 대기. 데이터 유실 여부 UNKNOWN |
+| REC-01 | 기존 Cloud DB·스냅샷 접근 | BLOCKED | 기존 접근 실패 확인. 플랫폼 지원 또는 승인된 외부 백업 단서 확보 시 재조사. 데이터 유실 UNKNOWN |
 | 독립 연구 | Holdout·walk-forward 실성과 | BLOCKED | 충분한 관측·증빙 기간과 동결 기준 필요 |
 | 포트폴리오 | TOP-N 공용 자본·현금·위험 검증 | NOT_STARTED | 기존 `Portfolio` 체결·현금 구현과 별도로 통합 평가 계약 필요 |
 | 통합 | Meta Muse·GPT Dot 작업본 검토·통합 | BLOCKED | VM 현황 보고 접수. 담당별 소스 diff·재현 증빙과 통합 승인 대기 |
