@@ -35,3 +35,7 @@
 /tests/test_repository_security.py  @Stockrec85
 /tests/test_public_paths.py          @Stockrec85
 /tests/fixtures/synthetic/           @Stockrec85
+
+/tests/test_regression_evidence.py   @Stockrec85
+/policy/required-tests.txt           @Stockrec85
+/policy/skip-policy.json             @Stockrec85
