@@ -1,0 +1,26 @@
+# Ownership rules for repository security and quality controls.
+# Review and approval boundaries are documented in docs/GIT_WORKFLOW.md.
+
+/.github/CODEOWNERS                  @Stockrec85
+/CODEOWNERS                          @Stockrec85
+/docs/CODEOWNERS                     @Stockrec85
+
+/.github/workflows/                  @Stockrec85
+/.github/actions/                    @Stockrec85
+/scripts/run_trusted_security.py     @Stockrec85
+/scripts/check_public_paths.py       @Stockrec85
+/scripts/check_repository_security.py @Stockrec85
+
+/SECURITY.md                         @Stockrec85
+/docs/GIT_WORKFLOW.md                @Stockrec85
+/docs/QUALITY_GATE_REGISTER.md       @Stockrec85
+/AGENTS.md                           @Stockrec85
+/.gitignore                          @Stockrec85
+/.github/pull_request_template.md    @Stockrec85
+
+/pyproject.toml                      @Stockrec85
+/uv.lock                             @Stockrec85
+
+/tests/test_repository_security.py  @Stockrec85
+/tests/test_public_paths.py          @Stockrec85
+/tests/fixtures/synthetic/           @Stockrec85

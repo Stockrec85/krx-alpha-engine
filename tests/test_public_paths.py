@@ -106,6 +106,24 @@ def repo(tmp_path):
     return tmp_path, git(tmp_path, 'rev-parse', 'HEAD')
 
 
+@pytest.mark.parametrize(('chmod', 'expected_mode'), [('-x', '100644'), ('+x', '100755')])
+def test_real_codeowners_blob_respects_current_public_path_policy(repo, chmod, expected_mode):
+    folder, base = repo
+    name = '.github/CODEOWNERS'
+    candidate = Path(guard.__file__).resolve().parents[1] / name
+    target = folder / name
+    target.parent.mkdir()
+    target.write_bytes(candidate.read_bytes())
+    git(folder, 'add', name)
+    git(folder, 'update-index', f'--chmod={chmod}', name)
+    git(folder, 'commit', '-qm', 'track CODEOWNERS example')
+
+    mode, kind, *_ = git(folder, 'ls-tree', 'HEAD', '--', name).split()
+    assert (mode, kind) == (expected_mode, 'blob')
+    result = invoke(folder, base)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_detects_private_paths_and_example_values_in_intermediate_commits(repo):
     folder, base = repo
     marker = 'non-public-fixture-value'
