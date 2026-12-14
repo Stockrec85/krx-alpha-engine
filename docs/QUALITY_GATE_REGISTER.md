@@ -1,8 +1,8 @@
 # Quality Gate Register
 
-기준일 2026-12-14 KST. PM은 Review 07 병합 결과를 검토한 뒤 G0을 최종 승인했다. Review 08은 해당 승인과 기준을 공식 문서에 반영한다. 공식 `main`은 `5864b18c37145d640016b62bbb08351a43ab25a1`, PM Review 14의 공식 개발·통합 기준 `develop`은 `ddc2a8058c9305d2dd7aa98c5f8425ecb9eef514`, 별도 Feature Archive는 `bff886dc829319bdb9cc4cc74736e84635c8d7c3`이다. 양쪽 공식 브랜치는 활성 Ruleset 29395042로 보호된다. [PR #2](https://github.com/Stockrec85/krx-alpha-engine/pull/2) · [병합 후 CI](https://github.com/Stockrec85/krx-alpha-engine/actions/runs/49070318557)
+기준일 2026-12-14 KST. PM은 Review 07 병합 결과를 검토한 뒤 G0을 최종 승인했다. Review 08은 해당 승인과 기준을 공식 문서에 반영한다. 공식 `main`은 `5864b18c37145d640016b62bbb08351a43ab25a1`, PM Review 15의 공식 개발·통합 기준 `develop`은 `06d64eb74f08b8099624cbcd747aebe5d345f639`, 별도 Feature Archive는 `bff886dc829319bdb9cc4cc74736e84635c8d7c3`이다. 양쪽 공식 브랜치는 활성 Ruleset 29395042로 보호된다. [PR #2](https://github.com/Stockrec85/krx-alpha-engine/pull/2) · [병합 후 CI](https://github.com/Stockrec85/krx-alpha-engine/actions/runs/49070318557)
 
-PR #9는 2026-12-13 21:27:19 KST에 merge commit으로 통합됐다. 병합 Tree `d97caf92688b289150b533b15fe0227eadfd76a1`과 병합 후 CI 166건을 확인했다. **G1-B1은 CONDITIONAL PASS**이며 운영 신뢰 기준 설치·활성화는 BLOCKED다. 이 갱신안은 PM Review 14의 B2-3A 범위이며 G0 PASS를 유지한다. [PR #9](https://github.com/Stockrec85/krx-alpha-engine/pull/9) · [병합 후 CI](https://github.com/Stockrec85/krx-alpha-engine/actions/runs/49109443465)
+PR #9는 2026-12-13 21:27:19 KST에 merge commit으로 통합됐다. 병합 Tree `d97caf92688b289150b533b15fe0227eadfd76a1`과 병합 후 CI 166건을 확인했다. **G1-B1은 CONDITIONAL PASS**이며 운영 신뢰 기준 설치·활성화는 BLOCKED다. 이 갱신안은 PM Review 15의 B2-3A 후속 보완 범위이며 G0 PASS를 유지한다. [PR #9](https://github.com/Stockrec85/krx-alpha-engine/pull/9) · [병합 후 CI](https://github.com/Stockrec85/krx-alpha-engine/actions/runs/49109443465)
 
 | Gate | 개발·검증 판정 | 실제 운영·성과 승인 | 다음 통과 조건 |
 |---|---|---|---|
@@ -127,6 +127,9 @@ G1~G8과 공통 항목은 기존 증빙을 바탕으로 등록한 현재 판단�
 
 | **QA07-001** · G1-B2-3A/B/G1-C | C07·PM14 / 8e53de5 | P2/P1 | Codex / Claude | [#1][i1] | CI 실행과 시험 초기화에 영향을 주는 로컬 경로의 코드 소유권 누락 | 승인된 보호 범위, GPT PM 범위 검토 및 Owner의 별도 운영 권한 승인 | 기존 19개·추가 실행 경로·시험 초기화의 리뷰 범위 보존. 별도 실행 경계는 QA03-A01과 G1-B3/G1-C에서 추적<br>회귀·확인: 합성 경로 매핑·정책 불변·B2-3B GitHub 실제 리뷰 요청 | C07 잠재 위험. B2-3A 규칙 보완 및 합성 검증 범위이며 독립 검토·플랫폼 확인 대기 | REWORK | B2-4 강제 전 해소. QA03-A01·검사기 자체 변경 통제·MISSING-A1·QA06-001·QA04-008 관련 범위와 연결 |
 
+| **QA08-001** · G1-B2-3A/G1-B3/G1-C | C08·PM15 / e43fb34 | P2/P1 | Codex / Claude | [#1][i1] | 회귀 시험 실행 경로와 실행 증빙의 신뢰 공백 | GPT PM 설계 승인, 승인된 독립 실행 경계 및 기준 시험 목록 | 보호 경로 보완 외에 실행기·후보 분리, 필수 시험 ID 및 실제 실행·허용 SKIP·환경·SHA·증빙 일치 확인<br>회귀·확인: 합성 경로 매핑, 누락·오류·증빙 불일치 실패, 독립 전체 회귀 | C08 독립 발견. 루트 Python 경로 보완과 실행 격리 설계를 제출한다. 실제 구조 검증은 후속 | REWORK | B2-4·관련 운영 활성화 전 해소. QA07-001 하위 위험이며 QA03-A01·검사기 자체 변경 통제·MISSING-A1·QA04-008 관련 |
+| **QA08-002** · G1-B2-3A/G3 | C08·PM15 / e43fb34 | P3/P2 | Codex·Owner / Claude | [#1][i1] · [#6][i6] | 대소문자 계약과 로컬 매칭 환경 차이, Windows 작업 사본 경로 충돌 가능성 | GitHub 문법 및 Linux 하네스 대조, Windows 실측은 Owner의 G3 환경 승인 | 명시적 대소문자 설정의 양성·음성 시험 및 Git Tree·작업 사본 충돌 정책 검증<br>회귀·확인: Linux 설정 두 경우, 승인된 Windows 배포 전 충돌 검증 | 하네스 보강과 방어 설계 범위. Windows 실측 영향 UNKNOWN | REWORK | Windows 운영 적격성은 G3. 실제 공개 경로 정책 변경은 별도 승인 |
+
 ## 데이터·백테스트와 Forward
 
 | 관리 ID · 대상 Gate | 발견 출처 · 기준 SHA | Claude 원문 → 최신 / PM 등급 | 담당 / 독립 검증 | Issue | 결함 또는 요구사항 | 필수 선행 조건 | 수용 기준 / 필수 회귀 | 확보 증빙 | 상태 | 다음 작업 차단 / 잔여 위험·Owner 승인 |
@@ -242,11 +245,11 @@ G1~G8과 공통 항목은 기존 증빙을 바탕으로 등록한 현재 판단�
 
 ## 등록 집계
 
-등록 행 143개, PASS 24개, 미종결 119개. PR #11 기준 142개 ID를 보존하고 PM14-08 승인으로 QA06-O-1만 범위 한정 PASS, QA07-001을 신규 REWORK로 등록했다. 기존 PM Review 13의 문서 종결 및 신규 발견 처분을 유지한다. 기존 ID 삭제는 없다. Addendum 02 신규 관찰은 별도 추적한다. P12-A01에서 코드 결함 5건은 CONDITIONAL PASS에서 PASS로, O-1은 확인된 비차단 개선으로 UNKNOWN에서 REWORK로 전환했다. 명시적 별칭과 증빙을 공유하는 관련 행은 관리 행에 포함한다. 세부 처분·기존 업무·QA04 대응표는 등록 행 수에서 제외한다. 이 집계는 고유 코드 결함 수나 프로젝트 완료율을 나타내지 않는다.
+등록 행 145개, PASS 24개, 미종결 121개. PR #12의 143개 ID 및 상태를 유지하고 QA08-001과 QA08-002를 REWORK로 등록했다. QA06-O-1과 QA07-001의 PM14-08 처분을 보존한다. 기존 PM Review 13의 문서 종결 및 신규 발견 처분을 유지한다. 기존 ID 삭제는 없다. Addendum 02 신규 관찰은 별도 추적한다. P12-A01에서 코드 결함 5건은 CONDITIONAL PASS에서 PASS로, O-1은 확인된 비차단 개선으로 UNKNOWN에서 REWORK로 전환했다. 명시적 별칭과 증빙을 공유하는 관련 행은 관리 행에 포함한다. 세부 처분·기존 업무·QA04 대응표는 등록 행 수에서 제외한다. 이 집계는 고유 코드 결함 수나 프로젝트 완료율을 나타내지 않는다.
 
 | CONDITIONAL PASS | REWORK | BLOCKED | UNKNOWN | MISSING |
 |---:|---:|---:|---:|---:|
-| 28 | 51 | 16 | 9 | 15 |
+| 28 | 53 | 16 | 9 | 15 |
 
 ## G1 세부 단계 및 선행 조건
 
@@ -346,6 +349,13 @@ Review 01 원문 심각도는 QA01-001~006 순서로 P1·P1·P2·P2·P2·P3이�
 
 O-A02-1은 REC-01의 외부 백업 존재 UNKNOWN·새 근거 없는 재검색 금지·원본 발견 시 재개 문서 반영을 확인했다. REC-01 복구 자체는 BLOCKED다.
 
+**PR #12 공식 병합 및 C08 증빙 (PM Review 15).** Owner 공식 리뷰 6330080774를 후보 `e43fb34646787b6266c6fe5f4f5db231af047f65`, Tree `76cf8e0ebb534e10897f6d7fa348bfd463048b0b`에 대해 대조했다. Merge `06d64eb74f08b8099624cbcd747aebe5d345f639`, 2026-12-14 21:00:36 KST. 병합 후 CI 49281300578 SUCCESS, 기준 회귀 175개. C08은 후속 QA08-001·002를 발견했으며 운영 및 독립 실행 차단은 유지한다. [Owner 리뷰](https://github.com/Stockrec85/krx-alpha-engine/pull/12#pullrequestreview-6330080774) · [병합 후 CI](https://github.com/Stockrec85/krx-alpha-engine/actions/runs/49281300578)
+
+| C08 원본 | Codex 직접 계산 SHA-256 | 확인 |
+|---|---|---|
+| Claude Review 08 보고서 | `bf16d8591ff028b7b44437c70615aee3e14e4ec849bf7f05c6d859cb2fa89710` | PM 값과 일치. 원문 대상 HEAD·Tree 대조. |
+| Claude Review 08 재현 ZIP | `7f617f230947a99f2626ce83a2a56047ddb37559bce5173b3bfc142b5f3c7120` | PM 값 일치 및 ZIP CRC 확인. |
+
 ## G1 단계 배정과 승인 기록
 
 | 구분 | 배정 행 | 종결 판단 |
@@ -405,7 +415,7 @@ Review 04 Addendum 01 문서 후속 사항은 AD01-001(QA02-008 참조 보완), 
 
 - B2-2 신규 후보에 대한 Claude 독립 확인, GPT PM 검토 및 Owner 승인. C06 계열의 기존 문서 판정과 신규 후보를 구분한다.
 
-- QA04-008 실제 Gitleaks 독립 실행과 PR #11 기준 전체 174건 독립 재현(R13-PM-06), 운영 root 권한·도구·정책 검증, 공식 메타데이터 외부 대조, CODEOWNERS 및 플랫폼 강제 검증. G1-B3~B6 후속 개선은 별도 승인하며 운영 신뢰 기준 활성화는 BLOCKED다.
+- QA04-008 실제 Gitleaks 독립 실행과 현재 PR #12 기준 전체 175건 독립 재현. PR #11의 174건은 역사적 기준(R13-PM-06), 운영 root 권한·도구·정책 검증, 공식 메타데이터 외부 대조, CODEOWNERS 및 플랫폼 강제 검증. G1-B3~B6 후속 개선은 별도 승인하며 운영 신뢰 기준 활성화는 BLOCKED다.
 
 - Wilson RES-01 최종 수정본, 전체 독립 검토 원본과 원래 QA ID, 코드 SHA, manifest, 승인된 원천 또는 독립 재현용 스냅샷. PM Review 02에 열거된 탐색 연구 결함 열 건은 모두 등록했다.
 - Muse ENV-DATA-01 세부 영수증 및 ENV-DATA-02 제출물. PM 판정과 1차 현황 보고는 확보했다.

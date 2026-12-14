@@ -137,11 +137,16 @@ def test_codeowners_covers_execution_paths_and_preserves_rule_order(repo):
     expected = {
         'scripts/check_public_paths.py': '/scripts/check_public_paths.py',
         'scripts/future/helper.py': '/scripts/',
+        'Scripts/future/helper.py': '',
         'conftest.py': '**/conftest.py',
         'tests/conftest.py': '**/conftest.py',
+        'tests/Conftest.py': '',
         'src/future/conftest.py': '**/conftest.py',
         'pytest/__init__.py': '/pytest/',
+        'Pytest/__init__.py': '',
         'pytest.py': '/pytest.py',
+        'future_entry.py': '/*.py',
+        'future_entry.PY': '',
         'pytest.ini': '/pytest.ini',
         '.gitleaks.toml': '/.gitleaks.toml',
         'src/example.py': '',
@@ -149,17 +154,20 @@ def test_codeowners_covers_execution_paths_and_preserves_rule_order(repo):
         'docs/extra.md': '',
         'other/Scripts/future.py': '',
     }
-    actual = dict.fromkeys(expected, '')
-    for pattern in patterns:
-        (folder / '.gitignore').write_text(pattern + '\n', encoding='utf-8')
-        result = subprocess.run(
-            ['git', '-C', str(folder), 'check-ignore', '--no-index', '--stdin'],
-            input='\n'.join(expected) + '\n', text=True, capture_output=True, check=False,
-        )
-        assert result.returncode in (0, 1), result.stderr
-        for path in result.stdout.splitlines():
-            actual[path] = pattern
-    assert actual == expected
+    for repository_setting in ('false', 'true'):
+        git(folder, 'config', 'core.ignorecase', repository_setting)
+        actual = dict.fromkeys(expected, '')
+        for pattern in patterns:
+            (folder / '.gitignore').write_text(pattern + '\n', encoding='utf-8')
+            result = subprocess.run(
+                ['git', '-C', str(folder), '-c', 'core.ignorecase=false',
+                 'check-ignore', '--no-index', '--stdin'],
+                input='\n'.join(expected) + '\n', text=True, capture_output=True, check=False,
+            )
+            assert result.returncode in (0, 1), result.stderr
+            for path in result.stdout.splitlines():
+                actual[path] = pattern
+        assert actual == expected
 
 
 def test_detects_private_paths_and_example_values_in_intermediate_commits(repo):

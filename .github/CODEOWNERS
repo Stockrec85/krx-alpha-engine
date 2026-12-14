@@ -24,6 +24,7 @@
 /.gitleaks.toml                       @Stockrec85
 /.gitleaksignore                      @Stockrec85
 
+/*.py                                @Stockrec85
 **/conftest.py                       @Stockrec85
 /pytest.py                           @Stockrec85
 /pytest/                             @Stockrec85
