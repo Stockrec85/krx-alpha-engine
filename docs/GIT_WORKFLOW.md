@@ -55,11 +55,11 @@ G1-B1의 최초 도입 PR은 이전 보호 기준 검사, 신규 검사기의 �
 
 ## 코드 소유권 도입과 변경 승인
 
-B2-1은 `.github/CODEOWNERS`의 정확 경로를 허용한다. 해당 정책이 대상 브랜치의 승인된 기준이 된 뒤 별도 B2-2 PR에서 파일 도입을 검토한다. GitHub는 PR의 **대상 브랜치**에서 `.github/CODEOWNERS`, 루트 `CODEOWNERS`, `docs/CODEOWNERS` 순으로 첫 파일을 적용한다. 경로 매칭은 대소문자를 구분하며 같은 파일에 일치하는 규칙이 여럿이면 마지막 규칙이 적용된다. 대체 파일이 남아 있으면 기본 위치를 삭제할 때 통제가 바뀔 수 있다. 도입·변경·삭제에서 세 위치와 일치 규칙을 함께 검토한다. [GitHub CODEOWNERS 안내](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners)
+B2-1은 `.github/CODEOWNERS`의 정확 경로를 허용한다. B2-2 후보는 이 경로에만 코드 소유권 파일을 도입한다. GitHub는 PR의 **대상 브랜치**에서 `.github/CODEOWNERS`, 루트 `CODEOWNERS`, `docs/CODEOWNERS` 순으로 첫 파일을 적용한다. 경로 매칭은 대소문자를 구분하며 같은 파일에 일치하는 규칙이 여럿이면 마지막 규칙이 적용된다. 대체 파일이 남아 있으면 기본 위치를 삭제할 때 통제가 바뀔 수 있다. 도입·변경·삭제에서 세 위치와 일치 규칙을 함께 검토한다. [GitHub CODEOWNERS 안내](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners)
 
 | 후속 보호 대상 | 현재 기준과 검토 범위 |
 |---|---|
-| `/.github/CODEOWNERS`, `/CODEOWNERS`, `/docs/CODEOWNERS` | 세 파일 모두 현재 없음. 첫 경로만 도입 후보이며 세 경로의 추가·수정·삭제를 통제 대상으로 검토한다. |
+| `/.github/CODEOWNERS`, `/CODEOWNERS`, `/docs/CODEOWNERS` | 후보는 첫 경로에만 파일을 추가한다. 세 경로의 추가·수정·삭제를 리뷰 요청 대상으로 지정한다. |
 | `/.github/workflows/`, `/.github/actions/` | `ci.yml`은 기존 파일. 로컬 액션 디렉터리는 후속 변경을 대비한 보호 범위다. |
 | `/scripts/run_trusted_security.py`, `/scripts/check_public_paths.py`, `/scripts/check_repository_security.py` | 기존 런처, 허용 목록, 이력 검사기. 별도 탐지 설정이나 경로 정책은 승인된 정확한 경로만 후속 규칙으로 지정한다. |
 | `/SECURITY.md`, `/docs/GIT_WORKFLOW.md`, `/pyproject.toml`, `/uv.lock` | 기존 보안 절차·의존성 파일. 실행 환경, 정책 변경 권한과 잠금 변경의 영향을 함께 검토한다. |
@@ -68,7 +68,13 @@ B2-1은 `.github/CODEOWNERS`의 정확 경로를 허용한다. 해당 정책이 
 
 B2-3에서 `develop`과 `main` 각각의 기준 파일, 코드 소유자의 명시적 쓰기 권한, 자기 PR 승인 제한과 실제 리뷰 요청을 확인한다. `playage85` 작성 PR에서 `Stockrec85`의 일반 Owner 승인은 PR #9에서 확인됐다. 코드 소유자 승인은 기준 브랜치에 파일이 생긴 뒤 별도로 검증한다. `Stockrec85` 작성 PR에도 유효한 승인자를 확보한 뒤 B2-4에서 Owner가 강제 여부를 결정한다. 같은 Owner의 두 계정 간 승인은 공식 Owner 결정으로만 기록한다.
 
-B2-3 완료 전에는 GitHub의 CODEOWNERS 문법 오류 목록, 파일 크기, 지정 소유자의 권한과 실제 리뷰 요청을 확인한다(QA06-001). B2-4 강제 설정 전 승인 교착의 합법적 복구 절차와 담당 권한·사용 조건, 대상 SHA·시각·사유의 기록, 사후 검토 및 보호 복원 시험을 Owner 정책으로 확정한다(QA06-002).
+B2-3에서는 Owner가 승인한 대상 ref에서 GitHub 오류 API, 3 MB 미만 크기, 소유자의 명시적 쓰기 권한과 실제 리뷰 요청을 확인한다. 문법 오류·무시 규칙, 존재하지 않거나 권한 없는 소유자, 대소문자, 중복 및 마지막 일치, 기본 파일 삭제 후 대체 위치, 보호 경로 변경의 리뷰 누락을 각각 점검한다. 대상 브랜치에 파일이 없는 도입 PR 자체의 리뷰 요청 유무는 채택 후 동작의 검증으로 사용하지 않는다(QA06-001). [오류 API](https://docs.github.com/en/rest/repos/repos#list-codeowners-errors)
+
+단일 지정 소유자 `Stockrec85`는 `playage85` 또는 기타 작성자의 검토 경로 후보다. `Stockrec85` 작성 PR은 본인이 승인할 수 없으므로 별도 승인된 적격 코드 소유자를 확보하거나 소유자 본인 작성 시 안전한 승인 흐름을 먼저 합의한다. 기타 작성자의 실제 권한과 대상 브랜치의 소유자를 확인한다. 여러 소유자를 한 규칙에 지정하면 그중 한 사람의 승인이 충족 조건이므로 각각의 승인 경로를 검증한다. 교착을 해소할 경로가 미확정이면 B2-3·B2-4 완료를 보류한다.
+
+B2-4 강제 전 복구안(QA06-002). 유효한 승인자 부재, 승인 계정 접근 불가·권한 상실, 잘못된 규칙으로 인한 교착 또는 긴급 보안 정책 수정에서 정상 리뷰를 완료할 수 없는지 먼저 기록한다. 사전에 지정·승인된 복구 담당자만 Owner의 별도 사건별 승인 후 진행할 수 있다. 저장소·브랜치·대상 SHA, 최소 적용 범위, 시작 시각·근거와 종료 조건을 기록하고 종료 후 독립 검토를 받는다. 기존 보호를 복원하고 Ruleset, 필수 CI, 정상 리뷰 요청과 차단 동작까지 대조한다. 복구 시험과 권한 부여는 후속 승인 범위다.
+
+이번 후보의 CODEOWNERS는 Git 모드 `100644`다. 일반 공개 파일 검사는 UTF-8·NUL 및 객체 유형을 검사하며 기존 정책에서 `100644`와 `100755`를 모두 허용한다. GitHub 코드 소유권은 해당 파일을 규칙 정의로 읽는 동작이며, 모드 `100755`만으로 통제 실패를 확인한 증빙은 없다. 향후 해당 파일에만 `100644`를 강제하는 정책이 필요하면 별도 승인과 정확 경로 회귀를 추가한다(QA06-O-1).
 
 이번 단계의 Ruleset은 기존 `Python and regression checks`를 강제하며 코드 소유자 승인과 별도 신뢰 검사 결과는 아직 강제하지 않는다. B2-5에서 설치된 검사 제공자의 자격, 필수 검사 출처·대상 SHA 및 실패 시 병합 차단을 검증한다. Owner는 **Settings → Rules → Rulesets → 29395042**에서 대상 브랜치, Active, Require review from Code Owners, 승인 수와 필수 검사·제공자를 확인하고 **Settings → Collaborators**에서 두 계정의 역할을 확인할 수 있다. 설정 변경은 별도 승인 후 진행한다. [GitHub Ruleset 안내](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
 
