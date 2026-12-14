@@ -78,6 +78,18 @@ B2-4 강제 전 복구안(QA06-002). 유효한 승인자 부재, 승인 계정 �
 
 이번 단계의 Ruleset은 기존 `Python and regression checks`를 강제하며 코드 소유자 승인과 별도 신뢰 검사 결과는 아직 강제하지 않는다. B2-5에서 설치된 검사 제공자의 자격, 필수 검사 출처·대상 SHA 및 실패 시 병합 차단을 검증한다. Owner는 **Settings → Rules → Rulesets → 29395042**에서 대상 브랜치, Active, Require review from Code Owners, 승인 수와 필수 검사·제공자를 확인하고 **Settings → Collaborators**에서 두 계정의 역할을 확인할 수 있다. 설정 변경은 별도 승인 후 진행한다. [GitHub Ruleset 안내](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)
 
+### B2-3A 실행 의존 경로와 승인 통제
+
+QA07-001의 보완 범위는 `/scripts/`, 루트·하위의 `conftest.py`, pytest 진입점·설정 후보 및 Gitleaks 설정·제외 파일의 정확 경로다. 기존 세 보안 스크립트는 상위 규칙 뒤에 기존 소유자로 명시한다. 일반 기능 파일 전체에는 규칙을 추가하지 않는다. 이 범위는 소유자 리뷰 지정이다. 공개 파일 허용 정책과 후보 검사기의 독립 실행 경계는 별도 통제다. 실행기와 모듈 탐색 환경 격리는 QA03-A01·G1-B3/G1-C에서 다룬다.
+
+`develop`에는 PR #11의 CODEOWNERS가 적용된다. `main`에는 해당 파일과 B2-1 정확 경로 예외가 없어 별도 승인된 통합에서 기준 경로 검사와 파일 도입 순서를 확인해야 한다. 공통 Ruleset을 강제하기 전에 양쪽 기준 브랜치의 파일·오류·리뷰 요청·유효 승인 경로와 복구를 각각 검증한다.
+
+### B2-3B 플랫폼 시험과 B2-3C 복구 판단
+
+개선 규칙이 대상 브랜치에 통합된 뒤 시험계획과 합성 변경의 범위를 PM·Owner가 승인한다. playage85 작성 후보와 Stockrec85 작성 후보를 각각 검증해 자동 리뷰 요청, 지정 소유자, 공식 리뷰 제출 기록, 일반 승인 효력과 코드 소유자 강제 충족 가능성을 별개로 기록한다. 현재 강제는 비활성이며 병합 차단 효력은 후속 검증 대상이다. 시험 PR 생성·계정 사용·리뷰·종료는 별도 승인 범위다.
+
+교착 시 정상 승인 경로를 먼저 복구한다. 이 경로가 불가능하면 사전 승인된 제한 복구 주체 또는 사건별 별도 승인을 거친 정책 복구를 검토한다. 저장소 admin과 Ruleset 우회 권한은 따로 확인한다. 우회 주체가 조회되지 않으면 Owner가 실제 Ruleset 목록과 권한을 읽기 전용으로 확인한다. 복구 종료 후 독립 검토, 보호 설정 복원, 정상 승인과 필수 CI를 대조한다. 실패 시 강제 설정과 관련 운영을 보류한다.
+
 ## 공식 GitHub 대조 기록
 
 검토자는 GitHub의 공식 저장소와 PR 번호, 대상 브랜치, 현재 기준 SHA, 후보 HEAD와 Tree, 검토한 병합 대상 Tree를 대조한다. 병합 후보의 부모가 해당 기준과 후보이며 Tree가 승인 범위와 일치하는지 확인한다. 검토 기록에는 검사 증빙 SHA-256, 필수 CI Run·Job ID 및 성공한 SHA, 검토 주체, 최신 HEAD의 Owner 승인 리뷰 ID, Owner의 별도 최종 병합 승인 참조, UTC 확인 시각과 적용 범위를 남긴다.

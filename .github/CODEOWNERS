@@ -7,6 +7,7 @@
 
 /.github/workflows/                  @Stockrec85
 /.github/actions/                    @Stockrec85
+/scripts/                            @Stockrec85
 /scripts/run_trusted_security.py     @Stockrec85
 /scripts/check_public_paths.py       @Stockrec85
 /scripts/check_repository_security.py @Stockrec85
@@ -20,7 +21,16 @@
 
 /pyproject.toml                      @Stockrec85
 /uv.lock                             @Stockrec85
+/.gitleaks.toml                       @Stockrec85
+/.gitleaksignore                      @Stockrec85
 
+**/conftest.py                       @Stockrec85
+/pytest.py                           @Stockrec85
+/pytest/                             @Stockrec85
+/pytest.ini                          @Stockrec85
+/.pytest.ini                         @Stockrec85
+/tox.ini                             @Stockrec85
+/setup.cfg                           @Stockrec85
 /tests/test_repository_security.py  @Stockrec85
 /tests/test_public_paths.py          @Stockrec85
 /tests/fixtures/synthetic/           @Stockrec85

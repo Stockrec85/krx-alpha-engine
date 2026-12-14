@@ -124,6 +124,44 @@ def test_real_codeowners_blob_respects_current_public_path_policy(repo, chmod, e
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_codeowners_covers_execution_paths_and_preserves_rule_order(repo):
+    folder, _ = repo
+    source = Path(guard.__file__).resolve().parents[1] / '.github/CODEOWNERS'
+    rules = [line.split() for line in source.read_text(encoding='utf-8').splitlines()
+             if line.strip() and not line.lstrip().startswith('#')]
+    assert all(owners == ['@Stockrec85'] for _, *owners in rules)
+    patterns = [rule[0] for rule in rules]
+    assert len(patterns) == len(set(patterns))
+
+    # Match each simple pattern separately so Git's directory pruning cannot hide later rules.
+    expected = {
+        'scripts/check_public_paths.py': '/scripts/check_public_paths.py',
+        'scripts/future/helper.py': '/scripts/',
+        'conftest.py': '**/conftest.py',
+        'tests/conftest.py': '**/conftest.py',
+        'src/future/conftest.py': '**/conftest.py',
+        'pytest/__init__.py': '/pytest/',
+        'pytest.py': '/pytest.py',
+        'pytest.ini': '/pytest.ini',
+        '.gitleaks.toml': '/.gitleaks.toml',
+        'src/example.py': '',
+        'tests/test_ingestion.py': '',
+        'docs/extra.md': '',
+        'other/Scripts/future.py': '',
+    }
+    actual = dict.fromkeys(expected, '')
+    for pattern in patterns:
+        (folder / '.gitignore').write_text(pattern + '\n', encoding='utf-8')
+        result = subprocess.run(
+            ['git', '-C', str(folder), 'check-ignore', '--no-index', '--stdin'],
+            input='\n'.join(expected) + '\n', text=True, capture_output=True, check=False,
+        )
+        assert result.returncode in (0, 1), result.stderr
+        for path in result.stdout.splitlines():
+            actual[path] = pattern
+    assert actual == expected
+
+
 def test_detects_private_paths_and_example_values_in_intermediate_commits(repo):
     folder, base = repo
     marker = 'non-public-fixture-value'
