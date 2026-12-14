@@ -38,6 +38,39 @@ def test_approved_synthetic_file_requires_exact_path(monkeypatch):
     assert guard.private_path('other/quoted_bars.jsonl')
 
 
+def test_codeowners_exception_is_limited_to_one_exact_path():
+    assert not guard.private_path('.github/CODEOWNERS')
+    for path in (
+        'CODEOWNERS', 'docs/CODEOWNERS', '.github/codeowners', '.GITHUB/CODEOWNERS',
+        '.github/nested/CODEOWNERS', '.github/CODEOWNERS.txt', '.github/UNREVIEWED',
+        'private/.github/CODEOWNERS', '.github/raw/CODEOWNERS', '.github\\CODEOWNERS',
+        './.github/CODEOWNERS', '.github//CODEOWNERS',
+    ):
+        assert guard.private_path(path), path
+
+
+@pytest.mark.parametrize(('mode', 'contents', 'allowed'), [
+    (b'100644', b'# Synthetic ownership rules\n', True),
+    (b'100644', b'\xff', False),
+    (b'100644', b'synthetic\0binary', False),
+    (b'120000', b'../other', False),
+    (b'160000', b'', False),
+])
+def test_codeowners_exception_preserves_git_object_validation(mode, contents, allowed):
+    raw_path = b'.github/CODEOWNERS'
+
+    def read_blob(*args):
+        assert mode == b'100644'
+        assert args == ('cat-file', 'blob', 'synthetic-object')
+        return contents
+
+    blocked, invalid_example = guard.verify_entries(
+        [(raw_path, mode, b'synthetic-object')], read_blob,
+    )
+    assert blocked == (set() if allowed else {raw_path})
+    assert not invalid_example
+
+
 @pytest.mark.parametrize(('body', 'accepted'), [
     (b'KRX_ID=\nKRX_API_KEY=YOUR_KRX_API_KEY\nKRX_PRIVATE_DIR=\n', True),
     (b'KIWOOM_APP_KEY=unapproved-value\n', False),
