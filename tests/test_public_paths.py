@@ -170,6 +170,79 @@ def test_codeowners_covers_execution_paths_and_preserves_rule_order(repo):
         assert actual == expected
 
 
+@pytest.mark.parametrize(('path', 'contents'), [
+    ('policy/required-tests.txt', 'tests/synthetic.py::test_example\n'),
+    ('policy/skip-policy.json', '{}\n'),
+])
+def test_evidence_policy_exact_files_pass_the_git_path_guard(repo, path, contents):
+    folder, base = repo
+    candidate = folder / path
+    candidate.parent.mkdir()
+    candidate.write_text(contents, encoding='utf-8')
+    git(folder, 'add', path)
+    result = invoke(folder, base)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize('path', [
+    'policy/unapproved.txt', 'policy/unapproved.json', 'policy/sub/required-tests.txt',
+    'policy/sub/skip-policy.json', 'other/policy/required-tests.txt',
+    'policy/REQUIRED-tests.txt', 'Policy/skip-policy.json',
+    'policy/private/required-tests.txt', 'policy/snapshot/skip-policy.json',
+])
+def test_evidence_policy_neighbor_paths_remain_blocked(path):
+    assert guard.private_path(path)
+
+
+@pytest.mark.parametrize(('mode', 'contents'), [
+    (b'100644', b'\xff'),
+    (b'100644', b'synthetic\x00text'),
+    (b'120000', b'file-link'),
+    (b'160000', b''),
+])
+def test_evidence_policy_exceptions_preserve_blob_guards(mode, contents):
+    paths = {b'policy/required-tests.txt', b'policy/skip-policy.json'}
+
+    def read_blob(*args):
+        assert mode == b'100644'
+        return contents
+
+    blocked, invalid_example = guard.verify_entries(
+        [(path, mode, b'synthetic-blob') for path in paths], read_blob,
+    )
+    assert blocked == paths
+    assert not invalid_example
+
+
+def test_evidence_policy_and_test_codeowners_are_exact(repo):
+    folder, _ = repo
+    source = Path(guard.__file__).resolve().parents[1] / '.github/CODEOWNERS'
+    paths = ('tests/test_regression_evidence.py', 'policy/required-tests.txt', 'policy/skip-policy.json')
+    rules = [line.split() for line in source.read_text(encoding='utf-8').splitlines()
+             if line.strip() and not line.lstrip().startswith('#')]
+    expected = dict.fromkeys(paths, '@Stockrec85') | {
+        'scripts/verify_regression_evidence.py': '@Stockrec85',
+        'tests/sub/test_regression_evidence.py': None,
+        'tests/TEST_regression_evidence.py': None,
+        'policy/sub/skip-policy.json': None,
+        'policy/Required-tests.txt': None,
+        'policy/unapproved.json': None,
+    }
+    actual = dict.fromkeys(expected)
+    for pattern, owner in rules:
+        (folder / '.gitignore').write_text(pattern + '\n', encoding='utf-8')
+        result = subprocess.run(
+            ['git', '-C', str(folder), '-c', 'core.ignorecase=false',
+             'check-ignore', '--no-index', '--stdin'],
+            input='\n'.join(expected) + '\n', text=True, capture_output=True, check=False,
+        )
+        assert result.returncode in (0, 1), result.stderr
+        for path in result.stdout.splitlines():
+            actual[path] = owner
+    assert actual == expected
+    assert all(['/' + path, '@Stockrec85'] in rules for path in paths)
+
+
 def test_detects_private_paths_and_example_values_in_intermediate_commits(repo):
     folder, base = repo
     marker = 'non-public-fixture-value'
