@@ -33,6 +33,7 @@ UTC_TIME = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:
 RESOURCE_FIELDS = {
     'input_bytes': (1, MAX_INPUT),
     'output_bytes': (1, MAX_OUTPUT),
+    'file_bytes': (1, 2**63 - 1),
     'timeout_seconds': (1, 3600),
     # Only bound the numeric representation here. The approved runner and
     # platform determine a usable per-process address-space ceiling.
@@ -141,7 +142,14 @@ def decode_json(raw):
     return value
 
 
+def valid_path(value):
+    path = Path(value)
+    require('\0' not in os.fspath(path), 'INVALID_PATH')
+    return path
+
+
 def read_file(path, limit):
+    path = valid_path(path)
     # Reject symlinks and special files before opening. O_NONBLOCK also keeps a
     # path swapped to a FIFO after stat from blocking the verifier.
     try:
@@ -283,8 +291,9 @@ def results_by_id(values):
 
 def validate_resources(raw):
     caps = decode_json(raw)
+    require(type(caps.get('schema_version')) is int and caps['schema_version'] == 2,
+            'SCHEMA_UNSUPPORTED')
     shape(caps, 'schema_version policy_id scope ' + ' '.join(RESOURCE_FIELDS))
-    version(caps)
     label(caps['policy_id'])
     require(caps['scope'] == 'linux-process-group', 'RESOURCE_POLICY_UNAPPROVED')
     for key, (minimum, maximum) in RESOURCE_FIELDS.items():
@@ -295,6 +304,7 @@ def validate_resources(raw):
 def git_value(repository, *arguments):
     # The repository is supplied by the trusted caller. Only fixed plumbing
     # commands and validated hexadecimal OIDs reach Git. Disable replacements.
+    repository = valid_path(repository)
     try:
         run = subprocess.run(
             ['/usr/bin/git', '--no-replace-objects', '-C', str(repository), *arguments],
@@ -374,9 +384,17 @@ def verify_evidence(inputs, authority_pin, observation_pin, repository, now):
     supervisor_raw = read_file(inputs.supervision, limit)
     check_hash(supervisor_raw, observation['supervisor_sha256'], 'INTEGRITY_MISMATCH')
     supervisor = decode_json(supervisor_raw)
-    shape(supervisor, 'schema_version runner_sha256 resource_policy_sha256 enforcement started_at '
-          'finished_at execution_exit_code limits_exceeded raw_log_sha256')
-    version(supervisor)
+    require(type(supervisor.get('schema_version')) is int and supervisor['schema_version'] == 2,
+            'SCHEMA_UNSUPPORTED')
+    shape(supervisor, 'schema_version runner_sha256 resource_policy_sha256 resource_policy enforcement '
+          'started_at finished_at execution_exit_code limits_exceeded raw_log_sha256 '
+          'status reason stage log_status log_bytes evidence_status')
+    require(supervisor['status'] == 'completed' and supervisor['reason'] == 'SUPERVISION_COMPLETED'
+            and supervisor['stage'] == 'execution' and supervisor['evidence_status'] == 'recorded'
+            and supervisor['log_status'] == 'complete', 'EXECUTION_FAILED')
+    require(supervisor['resource_policy'] == caps
+            and all(type(supervisor['resource_policy'][key]) is int for key in RESOURCE_FIELDS),
+            'RESOURCE_POLICY_UNAPPROVED')
     receipt = decode_json(receipt_raw)
     shape(receipt, IDENTITY + ' approval_reference resource_policy_sha256 collected_test_ids test_results '
           'started_at finished_at tools raw_log_sha256 raw_result_sha256 execution_exit_code limits_exceeded '
@@ -406,8 +424,11 @@ def verify_evidence(inputs, authority_pin, observation_pin, repository, now):
     require(timestamp(scope['valid_from']) <= started <= finished <= now <= timestamp(scope['valid_until']),
             'SCOPE_MISMATCH')
     require((finished - started).total_seconds() <= caps['timeout_seconds'], 'EXECUTION_TIMEOUT')
-    check_hash(read_file(inputs.log, caps['output_bytes']), receipt['raw_log_sha256'], 'INTEGRITY_MISMATCH')
-    raw_results = read_file(inputs.results, min(limit, caps['output_bytes']))
+    raw_log = read_file(inputs.log, caps['output_bytes'])
+    check_hash(raw_log, receipt['raw_log_sha256'], 'INTEGRITY_MISMATCH')
+    require(type(supervisor['log_bytes']) is int and supervisor['log_bytes'] == len(raw_log),
+            'INTEGRITY_MISMATCH')
+    raw_results = read_file(inputs.results, min(limit, caps['file_bytes']))
     check_hash(raw_results, receipt['raw_result_sha256'], 'INTEGRITY_MISMATCH')
     original = decode_json(raw_results)
     shape(original, 'collected_test_ids test_results')
@@ -437,6 +458,8 @@ def verify_evidence(inputs, authority_pin, observation_pin, repository, now):
 # The helper imposes hard limits before running the same pinned bytes it reads
 # from stdin. No candidate module is imported by the parent verifier.
 SUPERVISOR = """
+import errno
+import os
 import resource
 import sys
 
@@ -445,14 +468,20 @@ try:
     resource.setrlimit(resource.RLIMIT_NPROC, (int(sys.argv[2]),) * 2)
     resource.setrlimit(resource.RLIMIT_FSIZE, (int(sys.argv[3]),) * 2)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    os.write(int(sys.argv[4]), b'1')
+    os.close(int(sys.argv[4]))
 except (OSError, ValueError):
     sys.exit(125)
-program = sys.stdin.buffer.read()
-sys.stdin.close()
 try:
+    program = sys.stdin.buffer.read()
+    sys.stdin.close()
     exec(compile(program, '<approved-runner>', 'exec'), {'__name__': '__main__', '__file__': '<approved-runner>'})
 except MemoryError:
     sys.exit(126)
+except OSError as error:
+    if error.errno == errno.EFBIG:
+        sys.exit(126)
+    raise
 """
 
 
@@ -475,45 +504,53 @@ def kill_group(group):
         pass
 
 
-def supervise(runner, runner_pin, resource_record, resource_pin, cwd):
-    """Bound a pinned runner on Linux. This is not an OS privilege sandbox."""
+class SupervisionFailed(Rejected):
+    def __init__(self, code, log, record):
+        super().__init__(code)
+        self.log = log
+        self.record = record
+
+
+def capture_output(stream, output_limit, deadline, buffer, record):
+    with selectors.DefaultSelector() as selector:
+        selector.register(stream, selectors.EVENT_READ)
+        while True:
+            remaining = deadline - time.monotonic()
+            require(remaining > 0 and selector.select(remaining), 'EXECUTION_TIMEOUT')
+            room = output_limit - len(buffer)
+            chunk = os.read(stream.fileno(), min(65536, room + 1))
+            if not chunk:
+                record['log_status'] = 'complete'
+                return
+            buffer.extend(chunk[:room])
+            if len(chunk) > room:
+                record['log_status'] = 'truncated'
+                raise Rejected('RESOURCE_EXCEEDED')
+
+
+def run_bounded(code, caps, cwd, buffer, record):
     import tempfile
 
-    require(sys.platform == 'linux' and os.geteuid() != 0, 'RESOURCE_UNSUPPORTED')
-    cap_raw = read_file(resource_record, MAX_INPUT)
-    check_hash(cap_raw, resource_pin, 'RESOURCE_POLICY_UNAPPROVED')
-    caps = validate_resources(cap_raw)
-    require(len(cap_raw) <= caps['input_bytes'], 'RESOURCE_EXCEEDED')
-    code = read_file(runner, caps['input_bytes'])
-    check_hash(code, runner_pin)
-    buffer = bytearray()
-    started = utc_now()
-    end = time.monotonic() + caps['timeout_seconds']
-    # A staged stdin avoids blocked pipe writes and keeps the exact hashed bytes
-    # out of command-line arguments and candidate-controlled search paths.
-    with tempfile.TemporaryFile() as staged:
+    # The setup marker is separate from the runner log and is written only
+    # after all rlimits have been installed in the child.
+    with tempfile.TemporaryFile() as staged, tempfile.TemporaryFile() as setup:
         staged.write(code)
         staged.seek(0)
+        started = utc_now()
+        deadline = time.monotonic() + caps['timeout_seconds']
         process = subprocess.Popen(
             [sys.executable, '-I', '-S', '-B', '-c', SUPERVISOR,
-             str(caps['address_space_bytes']), str(caps['max_user_processes']), str(caps['output_bytes'])],
+             str(caps['address_space_bytes']), str(caps['max_user_processes']),
+             str(caps['file_bytes']), str(setup.fileno())],
             cwd=cwd, env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C.UTF-8'},
-            stdin=staged, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+            stdin=staged, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            start_new_session=True, pass_fds=(setup.fileno(),),
         )
+        record.update(stage='execution', started_at=started, log_status='partial')
         with process:
             try:
-                with selectors.DefaultSelector() as selector:
-                    selector.register(process.stdout, selectors.EVENT_READ)
-                    while selector.get_map():
-                        remaining = end - time.monotonic()
-                        require(remaining > 0 and selector.select(remaining), 'EXECUTION_TIMEOUT')
-                        chunk = os.read(process.stdout.fileno(),
-                                        min(65536, caps['output_bytes'] - len(buffer) + 1))
-                        if not chunk:
-                            break
-                        buffer.extend(chunk)
-                        require(len(buffer) <= caps['output_bytes'], 'RESOURCE_EXCEEDED')
-                remaining = end - time.monotonic()
+                capture_output(process.stdout, caps['output_bytes'], deadline, buffer, record)
+                remaining = deadline - time.monotonic()
                 require(remaining > 0, 'EXECUTION_TIMEOUT')
                 try:
                     status = process.wait(timeout=remaining)
@@ -524,21 +561,104 @@ def supervise(runner, runner_pin, resource_record, resource_pin, cwd):
                 require(status not in (126, -signal.SIGXFSZ), 'RESOURCE_EXCEEDED')
                 require(status == 0, 'EXECUTION_FAILED')
             finally:
-                # Also kill descendants holding the pipe after their leader
-                # exits. Close before Popen's context manager reaps the leader.
-                kill_group(process.pid)
-    log = bytes(buffer)
-    return log, {
-        'schema_version': 1,
-        'runner_sha256': runner_pin,
-        'resource_policy_sha256': resource_pin,
-        'enforcement': caps['scope'],
-        'started_at': started,
-        'finished_at': utc_now(),
-        'execution_exit_code': status,
-        'limits_exceeded': False,
-        'raw_log_sha256': hash_bytes(log),
+                try:
+                    kill_group(process.pid)
+                finally:
+                    process.stdout.close()
+                    record['execution_exit_code'] = process.wait()
+                    record['finished_at'] = utc_now()
+                    setup.seek(0)
+                    if setup.read(1) == b'1':
+                        record['enforcement'] = caps['scope']
+        require(record['enforcement'] is not None, 'RESOURCE_UNSUPPORTED')
+
+
+def supervise(runner, runner_pin, resource_record, resource_pin, cwd):
+    """Bound a pinned runner and retain diagnostic evidence of failed starts and runs."""
+    record = {
+        'schema_version': 2, 'status': 'failed', 'reason': None, 'stage': 'preflight',
+        'runner_sha256': None, 'resource_policy_sha256': None, 'resource_policy': None,
+        'enforcement': None, 'started_at': None, 'finished_at': None,
+        'execution_exit_code': None, 'limits_exceeded': False,
+        'raw_log_sha256': None, 'log_status': 'not_created', 'log_bytes': 0,
+        'evidence_status': 'in_memory',
     }
+    buffer = bytearray()
+    try:
+        cwd = valid_path(cwd)
+        cap_raw = read_file(resource_record, MAX_INPUT)
+        check_hash(cap_raw, resource_pin, 'RESOURCE_POLICY_UNAPPROVED')
+        caps = validate_resources(cap_raw)
+        require(len(cap_raw) <= caps['input_bytes'], 'RESOURCE_EXCEEDED')
+        record.update(resource_policy=caps, resource_policy_sha256=resource_pin)
+        require(sys.platform == 'linux' and os.geteuid() != 0, 'RESOURCE_UNSUPPORTED')
+        code = read_file(runner, caps['input_bytes'])
+        check_hash(code, runner_pin)
+        record.update(runner_sha256=runner_pin, stage='launch')
+        run_bounded(code, caps, cwd, buffer, record)
+        record.update(status='completed', reason='SUPERVISION_COMPLETED')
+    except Rejected as error:
+        record.update(reason=error.code,
+                      limits_exceeded=error.code in ('EXECUTION_TIMEOUT', 'RESOURCE_EXCEEDED'))
+    except (OSError, subprocess.SubprocessError, MemoryError):
+        reason = 'EXECUTION_START_FAILED' if record['stage'] == 'launch' else 'VERIFIER_ERROR'
+        record['reason'] = reason
+
+    log = None if record['started_at'] is None else bytes(buffer)
+    if log is not None:
+        record.update(raw_log_sha256=hash_bytes(log), log_bytes=len(log))
+    if record['status'] != 'completed':
+        raise SupervisionFailed(record['reason'], log, record)
+    return log, record
+
+
+def write_evidence_file(path, content):
+    import tempfile
+
+    # Publish each file only after the complete write. The containing directory
+    # is exclusive to this invocation and is private to the caller.
+    with tempfile.NamedTemporaryFile(dir=path.parent) as staging:
+        staging.write(content)
+        staging.flush()
+        os.fsync(staging.fileno())
+        os.link(staging.name, path)
+
+
+def supervise_to_disk(args, output):
+    output.update(evidence_status='not_created', stage='output_preparation', log_status='not_created')
+    try:
+        args.output_dir.mkdir(mode=0o700)
+    except OSError:
+        raise Rejected('EVIDENCE_WRITE_FAILED') from None
+    try:
+        log, record = supervise(args.runner, args.runner_sha256, args.resources, args.resource_sha256, args.cwd)
+    except SupervisionFailed as failure:
+        log, record = failure.log, failure.record
+
+    evidence_error = False
+    if log is not None:
+        path = args.output_dir / 'raw.log'
+        try:
+            write_evidence_file(path, log)
+        except OSError:
+            evidence_error = True
+            record.update(status='failed', raw_log_sha256=None, log_bytes=0, log_status='unavailable')
+    record['evidence_status'] = 'log_write_failed' if evidence_error else 'recorded'
+    if evidence_error:
+        record['execution_reason'] = record['reason']
+        record.update(reason='EVIDENCE_WRITE_FAILED', stage='evidence_write')
+    output.update({key: record[key] for key in ('execution_exit_code', 'stage', 'log_status')})
+    record_path = args.output_dir / 'supervision.json'
+    try:
+        write_evidence_file(record_path, (json.dumps(record, sort_keys=True) + '\n').encode())
+    except OSError:
+        output.update(evidence_status='record_write_failed', stage='evidence_write',
+                      execution_reason=record.get('execution_reason', record['reason']))
+        raise Rejected('EVIDENCE_WRITE_FAILED') from None
+    output['evidence_status'] = record['evidence_status']
+    if record['status'] == 'failed':
+        raise Rejected(record['reason'])
+    output['reason'] = record['reason']
 
 
 class EvidenceParser(argparse.ArgumentParser):
@@ -552,12 +672,12 @@ def parser():
     verify = commands.add_parser('verify')
     for name in ('authority', 'approval', 'observation', 'receipt', 'resources', 'runner',
                  'supervision', 'results', 'log', 'repository'):
-        verify.add_argument('--' + name, type=Path, required=True)
+        verify.add_argument('--' + name, type=valid_path, required=True)
     verify.add_argument('--authority-sha256')
     verify.add_argument('--observation-sha256')
     supervise_command = commands.add_parser('supervise')
     for name in ('runner', 'resources', 'cwd', 'output-dir'):
-        supervise_command.add_argument('--' + name, type=Path, required=True)
+        supervise_command.add_argument('--' + name, type=valid_path, required=True)
     supervise_command.add_argument('--runner-sha256', required=True)
     supervise_command.add_argument('--resource-sha256', required=True)
     return root
@@ -577,20 +697,11 @@ def main(argv=None):
             )
             output.update(reason='EVIDENCE_MATCHED', contract_matched=True, execution_exit_code=0)
         else:
-            log, observation = supervise(
-                args.runner, args.runner_sha256, args.resources, args.resource_sha256, args.cwd,
-            )
-            args.output_dir.mkdir(mode=0o700)
-            with (args.output_dir / 'raw.log').open('xb') as stream:
-                stream.write(log)
-            with (args.output_dir / 'supervision.json').open('x', encoding='utf-8', newline='\n') as stream:
-                json.dump(observation, stream, sort_keys=True)
-                stream.write('\n')
-            output.update(reason='SUPERVISION_COMPLETED', execution_exit_code=0)
+            supervise_to_disk(args, output)
         status = 0
     except Rejected as error:
         output['reason'] = error.code
-        status = 1
+        status = 2 if error.code in ('VERIFIER_ERROR', 'EVIDENCE_WRITE_FAILED') else 1
     except (OSError, subprocess.SubprocessError, MemoryError):
         output['reason'] = 'VERIFIER_ERROR'
         status = 2

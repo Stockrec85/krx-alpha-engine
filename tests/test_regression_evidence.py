@@ -61,9 +61,9 @@ def execution(tmp_path):
     now = datetime.now(timezone.utc)
     paths.runner.write_bytes(b"print('synthetic')\n")
     paths.log.write_bytes(b'synthetic\n')
-    resources = {'schema_version': 1, 'policy_id': 'synthetic-limits', 'scope': 'linux-process-group',
-                 'input_bytes': 262144, 'output_bytes': 8192, 'timeout_seconds': 10,
-                 'address_space_bytes': 128 * 1024**2, 'max_user_processes': 1000}
+    resources = {'schema_version': 2, 'policy_id': 'synthetic-limits', 'scope': 'linux-process-group',
+                 'input_bytes': 262144, 'output_bytes': 8192, 'file_bytes': 16384, 'timeout_seconds': 10,
+                 'address_space_bytes': 128 * 1024**2, 'max_user_processes': 4096}
     resource_hash = write(paths.resources, resources)
     environment = {'os': 'synthetic-linux', 'architecture': 'synthetic-arch', 'fingerprint_sha256': 'a' * 64}
     tools = [{'name': 'fixture', 'version': '1', 'sha256': 'b' * 64}]
@@ -91,21 +91,29 @@ def execution(tmp_path):
         'limits_exceeded': False, 'producer': 'fixture-runner', 'separate_verifier': 'fixture-auditor',
     }
     supervision = times | {
-        'schema_version': 1, 'runner_sha256': digest(paths.runner), 'resource_policy_sha256': resource_hash,
+        'schema_version': 2, 'runner_sha256': digest(paths.runner), 'resource_policy_sha256': resource_hash,
+        'resource_policy': resources, 'status': 'completed', 'reason': 'SUPERVISION_COMPLETED',
+        'stage': 'execution', 'log_status': 'complete', 'evidence_status': 'recorded',
+        'log_bytes': paths.log.stat().st_size,
         'enforcement': 'linux-process-group', 'execution_exit_code': 0, 'limits_exceeded': False,
         'raw_log_sha256': digest(paths.log),
     }
     observed = {'environment': environment, 'tools': tools, 'observed_skip_conditions': {}}
     data = SimpleNamespace(paths=paths, approval=approval, receipt=receipt, results=results, now=now,
                            supervision=supervision, observed=observed, policy_commit=sha, commit=commit,
-                           skip=skip, skip_path=skip_path, manifest=manifest, resources=resources)
+                           skip=skip, skip_path=skip_path, manifest=manifest, resources=resources, result_bytes=None)
 
     def write_contract():
         approval_hash = write(paths.approval, approval)
         authority_pin = write(paths.authority, {
             'schema_version': 1, 'approval_sha256': approval_hash, 'policy_commit': data.policy_commit,
         })
-        receipt.setdefault('raw_result_sha256', write(paths.results, results))
+        if data.result_bytes is None:
+            raw_hash = write(paths.results, results)
+        else:
+            paths.results.write_bytes(data.result_bytes)
+            raw_hash = digest(paths.results)
+        receipt.setdefault('raw_result_sha256', raw_hash)
         observation_pin = write(paths.observation, observed | {
             'schema_version': 1, 'approval_sha256': approval_hash,
             'receipt_sha256': write(paths.receipt, receipt),
@@ -370,8 +378,8 @@ def test_real_supervision_observes_limits_and_binds_receipt(execution):
     expected = execution.resources['address_space_bytes']
     code = f"""import resource
 assert resource.getrlimit(resource.RLIMIT_AS) == ({expected}, {expected})
-assert resource.getrlimit(resource.RLIMIT_NPROC) == (1000, 1000)
-assert resource.getrlimit(resource.RLIMIT_FSIZE) == (8192, 8192)
+assert resource.getrlimit(resource.RLIMIT_NPROC) == ({execution.resources['max_user_processes']},) * 2
+assert resource.getrlimit(resource.RLIMIT_FSIZE) == (16384, 16384)
 print('synthetic output')
 """.encode()
     log, observation = supervised(execution, code)
@@ -379,7 +387,7 @@ print('synthetic output')
     assert observation['raw_log_sha256'] == verifier.hash_bytes(log)
     assert observation['execution_exit_code'] == 0 and not observation['limits_exceeded']
     execution.paths.log.write_bytes(log)
-    execution.supervision.update(observation)
+    execution.supervision.update(observation | {'evidence_status': 'recorded'})
     execution.now = datetime.now(timezone.utc)
     for record in (execution.approval, execution.receipt):
         record['runner_sha256'] = observation['runner_sha256']
@@ -437,3 +445,158 @@ else:
 """
     log, _ = supervised(execution, program, max_user_processes=1)
     assert log == b'synthetic process limit applied\n'
+
+
+def revision_command(execution, program, **overrides):
+    paths = execution.paths
+    paths.runner.write_bytes(program)
+    policy = execution.resources | {'schema_version': 2, 'file_bytes': 16384} | overrides
+    policy_pin = write(paths.resources, policy)
+    evidence = paths.log.parent / 'revision-evidence'
+    return [
+        sys.executable, '-I', '-S', '-B', verifier.__file__, 'supervise',
+        '--runner', str(paths.runner), '--runner-sha256', digest(paths.runner),
+        '--resources', str(paths.resources), '--resource-sha256', policy_pin,
+        '--cwd', str(paths.log.parent), '--output-dir', str(evidence),
+    ], evidence, policy
+
+
+@LINUX_USER
+@pytest.mark.parametrize('size,expected', [(12000, 'SUPERVISION_COMPLETED'), (18000, 'RESOURCE_EXCEEDED')])
+def test_revision_file_limit_is_independent(execution, size, expected):
+    command, evidence, policy = revision_command(
+        execution, f"from pathlib import Path\nPath('synthetic.out').write_bytes(b'x'*{size})\n".encode(),
+    )
+    ran = subprocess.run(command, capture_output=True)
+    result = json.loads(ran.stdout)
+    assert not ran.stderr and result['reason'] == expected
+    assert ran.returncode == (0 if expected == 'SUPERVISION_COMPLETED' else 1)
+    record = json.loads((evidence / 'supervision.json').read_bytes())
+    assert record['resource_policy'] == policy
+    assert (execution.paths.log.parent / 'synthetic.out').stat().st_size == min(size, policy['file_bytes'])
+    assert record['reason'] == expected
+
+
+@LINUX_USER
+@pytest.mark.parametrize(('program', 'expected', 'status', 'log_status'), [
+    (b"print('synthetic private log', flush=True); import time; time.sleep(20)",
+     'EXECUTION_TIMEOUT', -9, 'partial'),
+    (b"print('synthetic private log', flush=True); import os; os._exit(7)",
+     'EXECUTION_FAILED', 7, 'complete'),
+    (b"print('synthetic private log', flush=True); raise RuntimeError('synthetic error')",
+     'EXECUTION_FAILED', 1, 'complete'),
+    (b"print('synthetic private log', flush=True); import os; os.kill(os.getpid(), 15)",
+     'EXECUTION_FAILED', -15, 'complete'),
+    (b"print('synthetic private log', flush=True); print('x'*16000)",
+     'RESOURCE_EXCEEDED', None, 'truncated'),
+])
+def test_revision_preserves_bounded_failed_run(execution, program, expected, status, log_status):
+    command, evidence, policy = revision_command(execution, program, timeout_seconds=2)
+    ran = subprocess.run(command, capture_output=True)
+    result = json.loads(ran.stdout)
+    assert ran.returncode == 1 and not ran.stderr and result['reason'] == expected
+    assert not result['contract_matched'] and not result['operational_approval']
+    assert not result['official_metadata_verified'] and b'synthetic private log' not in ran.stdout
+    record = json.loads((evidence / 'supervision.json').read_bytes())
+    log = evidence / 'raw.log'
+    assert record['status'] == 'failed' and record['reason'] == expected
+    assert record['stage'] == 'execution' and record['log_status'] == log_status
+    assert record['resource_policy'] == policy
+    assert record['enforcement'] == 'linux-process-group'
+    assert record['evidence_status'] == 'recorded'
+    assert record['raw_log_sha256'] == digest(log)
+    assert b'synthetic private log' in log.read_bytes()
+    assert record['log_bytes'] == log.stat().st_size <= policy['output_bytes']
+    assert verifier.timestamp(record['started_at']) <= verifier.timestamp(record['finished_at'])
+    assert type(record['execution_exit_code']) is int
+    if status is not None:
+        assert record['execution_exit_code'] == status
+
+
+def test_revision_rejects_nul_without_traceback(execution, capsys):
+    command, evidence, _ = revision_command(execution, b'pass\n')
+    args = command[5:]
+    args[args.index('--cwd') + 1] += '\0synthetic private path'
+    assert verifier.main(args) == 1
+    captured = capsys.readouterr()
+    assert captured.err == '' and 'synthetic private path' not in captured.out
+    assert json.loads(captured.out)['reason'] == 'INVALID_PATH'
+    assert not evidence.exists()
+
+
+def test_revision_rejects_nul_in_direct_file_api(execution):
+    rejects('INVALID_PATH', lambda: verifier.read_file(Path(str(execution.paths.log) + '\0x'), 8))
+
+
+def test_revision_records_no_execution_for_unsupported_platform(execution, monkeypatch, capsys):
+    command, evidence, _ = revision_command(execution, b'pass\n')
+    monkeypatch.setattr(verifier.sys, 'platform', 'unsupported')
+    assert verifier.main(command[5:]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result['reason'] == 'RESOURCE_UNSUPPORTED'
+    record = json.loads((evidence / 'supervision.json').read_bytes())
+    assert record['status'] == 'failed' and record['stage'] == 'preflight'
+    assert record['started_at'] is record['finished_at'] is record['execution_exit_code'] is None
+    assert record['log_status'] == 'not_created' and record['raw_log_sha256'] is None
+    assert not (evidence / 'raw.log').exists()
+
+
+def test_revision_requires_explicit_v2_policy_and_record(execution):
+    old_policy = execution.resources.copy()
+    del old_policy['file_bytes']
+    old_policy['schema_version'] = 1
+    rejects('SCHEMA_UNSUPPORTED', lambda: verifier.validate_resources(json.dumps(old_policy).encode()))
+    old_policy['schema_version'] = 2
+    rejects('SCHEMA_INVALID', lambda: verifier.validate_resources(json.dumps(old_policy).encode()))
+    execution.supervision['schema_version'] = 1
+    rejects('SCHEMA_UNSUPPORTED', execution.verify)
+
+
+def test_revision_failed_supervision_cannot_match_contract(execution):
+    execution.supervision.update(status='failed', reason='EXECUTION_TIMEOUT', limits_exceeded=True)
+    rejects('EXECUTION_FAILED', execution.verify)
+
+
+def test_revision_structured_results_do_not_use_capture_limit(execution):
+    execution.result_bytes = json.dumps(execution.results).encode() + b' ' * 9000
+    assert execution.verify()
+
+
+@LINUX_USER
+def test_revision_records_controlled_error_after_launch(execution, monkeypatch, capsys):
+    command, evidence, _ = revision_command(execution, b'import time; time.sleep(20)')
+
+    def lost_capture(*_args):
+        raise OSError('synthetic private failure')
+
+    monkeypatch.setattr(verifier, 'capture_output', lost_capture)
+    assert verifier.main(command[5:]) == 2
+    result = capsys.readouterr()
+    assert result.err == '' and 'synthetic private failure' not in result.out
+    assert json.loads(result.out)['reason'] == 'VERIFIER_ERROR'
+    record = json.loads((evidence / 'supervision.json').read_bytes())
+    assert record['execution_exit_code'] == -9 and record['stage'] == 'execution'
+    assert record['raw_log_sha256'] == digest(evidence / 'raw.log')
+    assert record['log_status'] == 'partial'
+
+
+@LINUX_USER
+def test_revision_reports_unavailable_log_when_write_fails(execution, monkeypatch, capsys):
+    command, evidence, _ = revision_command(execution, b"print('synthetic private log')")
+    write_original = verifier.write_evidence_file
+
+    def simulate_error(path, content):
+        if path.name == 'raw.log':
+            raise OSError('synthetic private storage error')
+        write_original(path, content)
+
+    monkeypatch.setattr(verifier, 'write_evidence_file', simulate_error)
+    assert verifier.main(command[5:]) == 2
+    result = capsys.readouterr()
+    assert result.err == '' and 'synthetic private' not in result.out
+    assert json.loads(result.out)['evidence_status'] == 'log_write_failed'
+    record = json.loads((evidence / 'supervision.json').read_bytes())
+    assert record['status'] == 'failed' and record['stage'] == 'evidence_write'
+    assert record['execution_reason'] == 'SUPERVISION_COMPLETED'
+    assert record['execution_exit_code'] == 0 and record['raw_log_sha256'] is None
+    assert record['log_status'] == 'unavailable' and not (evidence / 'raw.log').exists()
