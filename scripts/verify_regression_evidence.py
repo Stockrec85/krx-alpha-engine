@@ -7,10 +7,19 @@ repository, runtime, and observation channel outside the candidate execution.
 from __future__ import annotations
 
 import argparse
+import base64
+import csv
+from hashlib import sha1
+import io
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import os
+import platform
+import shutil
+import sysconfig
+import tempfile
+from xml.etree import ElementTree
 from pathlib import Path
 import re
 import selectors
@@ -475,6 +484,7 @@ except (OSError, ValueError):
 try:
     program = sys.stdin.buffer.read()
     sys.stdin.close()
+    sys.argv = ['<approved-runner>', *sys.argv[5:]]
     exec(compile(program, '<approved-runner>', 'exec'), {'__name__': '__main__', '__file__': '<approved-runner>'})
 except MemoryError:
     sys.exit(126)
@@ -528,7 +538,7 @@ def capture_output(stream, output_limit, deadline, buffer, record):
                 raise Rejected('RESOURCE_EXCEEDED')
 
 
-def run_bounded(code, caps, cwd, buffer, record):
+def run_bounded(code, caps, cwd, buffer, record, *, runner_args=(), environment=None):
     import tempfile
 
     # The setup marker is separate from the runner log and is written only
@@ -541,8 +551,8 @@ def run_bounded(code, caps, cwd, buffer, record):
         process = subprocess.Popen(
             [sys.executable, '-I', '-S', '-B', '-c', SUPERVISOR,
              str(caps['address_space_bytes']), str(caps['max_user_processes']),
-             str(caps['file_bytes']), str(setup.fileno())],
-            cwd=cwd, env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C.UTF-8'},
+             str(caps['file_bytes']), str(setup.fileno()), *runner_args],
+            cwd=cwd, env=environment if environment is not None else {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C.UTF-8'},
             stdin=staged, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             start_new_session=True, pass_fds=(setup.fileno(),),
         )
@@ -573,7 +583,7 @@ def run_bounded(code, caps, cwd, buffer, record):
         require(record['enforcement'] is not None, 'RESOURCE_UNSUPPORTED')
 
 
-def supervise(runner, runner_pin, resource_record, resource_pin, cwd):
+def supervise(runner, runner_pin, resource_record, resource_pin, cwd, *, runner_args=(), environment=None):
     """Bound a pinned runner and retain diagnostic evidence of failed starts and runs."""
     record = {
         'schema_version': 2, 'status': 'failed', 'reason': None, 'stage': 'preflight',
@@ -595,7 +605,7 @@ def supervise(runner, runner_pin, resource_record, resource_pin, cwd):
         code = read_file(runner, caps['input_bytes'])
         check_hash(code, runner_pin)
         record.update(runner_sha256=runner_pin, stage='launch')
-        run_bounded(code, caps, cwd, buffer, record)
+        run_bounded(code, caps, cwd, buffer, record, runner_args=runner_args, environment=environment)
         record.update(status='completed', reason='SUPERVISION_COMPLETED')
     except Rejected as error:
         record.update(reason=error.code,
@@ -624,14 +634,14 @@ def write_evidence_file(path, content):
         os.link(staging.name, path)
 
 
-def supervise_to_disk(args, output):
+def supervise_to_disk(args, output, **child_options):
     output.update(evidence_status='not_created', stage='output_preparation', log_status='not_created')
     try:
         args.output_dir.mkdir(mode=0o700)
     except OSError:
         raise Rejected('EVIDENCE_WRITE_FAILED') from None
     try:
-        log, record = supervise(args.runner, args.runner_sha256, args.resources, args.resource_sha256, args.cwd)
+        log, record = supervise(args.runner, args.runner_sha256, args.resources, args.resource_sha256, args.cwd, **child_options)
     except SupervisionFailed as failure:
         log, record = failure.log, failure.record
 
@@ -661,6 +671,507 @@ def supervise_to_disk(args, output):
     output['reason'] = record['reason']
 
 
+# PM19-A supplements the v1 approval/receipt and v2 resource/supervision
+# contracts with an independently pinned execution plan and observation.
+EXECUTION_TOOLS = ('git', 'uv', 'gitleaks', 'chromium', 'ffmpeg')
+SUMMARY_PREFIX = b'KRX_PYTEST_SUMMARY '
+PLAN_FIELDS = ('schema_version repository base candidate tree checkout_commit checkout_kind policy_commit '
+               'policy_relation checkout objects runner tools browser_profile site_packages approval_sha256 checkout_config_sha256')
+GIT_LIMIT = 1024 * 1024
+FILE_LIMIT = 1024 * 1024 * 1024
+OUTCOMES = ('PASS', 'FAIL', 'ERROR', 'SKIP')
+
+
+def read_execution_plan(path, pin):
+    raw = read_file(path, MAX_INPUT)
+    check_hash(raw, pin, 'AUTHORITY_UNVERIFIED')
+    return validate_execution_plan(decode_json(raw))
+
+
+def absolute_path(value):
+    path = valid_path(label(value))
+    require(path.is_absolute(), 'INVALID_PATH')
+    return path
+
+
+def validate_execution_plan(plan):
+    shape(plan, PLAN_FIELDS)
+    version(plan)
+    require(plan['repository'] == REPOSITORY, 'SCOPE_MISMATCH')
+    for key in ('base', 'candidate', 'tree', 'checkout_commit', 'policy_commit'):
+        fingerprint(plan[key], OID)
+    fingerprint(plan['approval_sha256'])
+    fingerprint(plan['checkout_config_sha256'])
+    require(plan['checkout_kind'] in ('head', 'test-merge'), 'SCOPE_MISMATCH')
+    require(plan['policy_relation'] in ('base', 'ancestor-of-base'), 'POLICY_LINEAGE_MISMATCH')
+    require(plan['browser_profile'] in ('playwright', 'system-chromium'), 'ENVIRONMENT_UNSUPPORTED')
+    names = (*EXECUTION_TOOLS, 'headless-shell') if plan['browser_profile'] == 'playwright' else EXECUTION_TOOLS
+    shape(plan['tools'], ' '.join(names))
+    for value in (plan['checkout'], plan['objects'], plan['runner'], plan['site_packages'], *plan['tools'].values()):
+        absolute_path(value)
+    return plan
+
+
+def bounded_git(directory, objects, binary, *args):
+    env = {'GIT_OBJECT_DIRECTORY': str(objects), 'PATH': '/usr/bin:/bin', 'GIT_CONFIG_NOSYSTEM': '1',
+           'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_TERMINAL_PROMPT': '0', 'GIT_NO_LAZY_FETCH': '1',
+           'LC_ALL': 'C'}
+    try:
+        with subprocess.Popen(
+            [str(binary), '--no-replace-objects', '--git-dir', str(directory), *args],
+            env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        ) as child:
+            try:
+                output = bytearray()
+                limit = time.monotonic() + 10
+                capture_output(child.stdout, GIT_LIMIT, limit, output, {})
+                status = child.wait(timeout=max(0.001, limit - time.monotonic()))
+            finally:
+                if child.poll() is None:
+                    kill_group(child.pid)
+        return status, bytes(output)
+    except (OSError, subprocess.SubprocessError, Rejected):
+        raise Rejected('GIT_OBSERVATION_FAILED') from None
+
+
+def observe_git(plan):
+    objects = absolute_path(plan['objects'])
+    require(objects.is_dir(), 'GIT_OBSERVATION_FAILED')
+    require(not any(p.exists() or p.is_symlink() for p in (objects / 'info/alternates', objects.parent / 'shallow',
+                                                         objects.parent / 'info/grafts')),
+            'INCOMPLETE_GIT_HISTORY')
+    binary = absolute_path(plan['tools']['git'])
+    with tempfile.TemporaryDirectory() as directory:
+        bare = Path(directory)
+        (bare / 'refs').mkdir()
+        (bare / 'objects').mkdir()
+        (bare / 'HEAD').write_text('ref: refs/heads/observation\n')
+
+        def git(*args):
+            status, raw = bounded_git(bare, objects, binary, *args)
+            require(status == 0, 'GIT_OBSERVATION_FAILED')
+            return raw
+
+        def ancestor(base, head, reason):
+            status, _ = bounded_git(bare, objects, binary, 'merge-base', '--is-ancestor', base, head)
+            require(status in (0, 1), 'GIT_OBSERVATION_FAILED')
+            require(status == 0, reason)
+
+        base, candidate, actual, policy = (plan[k] for k in ('base', 'candidate', 'checkout_commit', 'policy_commit'))
+        for commit in (base, candidate, actual, policy):
+            require(git('cat-file', '-t', commit) == b'commit\n', 'GIT_OBSERVATION_FAILED')
+        ancestor(base, candidate, 'GIT_LINEAGE_MISMATCH')
+        if plan['policy_relation'] == 'base':
+            require(policy == base, 'POLICY_LINEAGE_MISMATCH')
+        else:
+            ancestor(policy, base, 'POLICY_LINEAGE_MISMATCH')
+        checkout_tree = git('rev-parse', actual + '^{tree}').strip().decode('ascii')
+        require(checkout_tree == plan['tree']
+                and git('rev-parse', candidate + '^{tree}').strip().decode('ascii') == checkout_tree,
+                'CHECKOUT_MISMATCH')
+        if plan['checkout_kind'] == 'head':
+            require(candidate == actual, 'CHECKOUT_MISMATCH')
+        else:
+            parents = git('cat-file', 'commit', actual).split(b'\n\n', 1)[0].splitlines()
+            require([line[7:].decode('ascii') for line in parents if line.startswith(b'parent ')] == [base, candidate],
+                    'GIT_LINEAGE_MISMATCH')
+        for path in (MANIFEST, SKIP_POLICY):
+            def policy_blob(commit):
+                return git('ls-tree', commit, '--', path)
+            policy_entry = policy_blob(policy)
+            require(policy_entry.startswith(b'100644 blob ') and policy_blob(actual) == policy_entry,
+                    'POLICY_LINEAGE_MISMATCH')
+        entries = git('ls-tree', '-r', '-z', checkout_tree).split(b'\0')[:-1]
+        require(bool(entries), 'GIT_OBSERVATION_FAILED')
+        return entries
+
+
+def observe_checkout(plan, entries):
+    root = absolute_path(plan['checkout'])
+    require(root == root.resolve() and (root / '.git').is_dir() and not (root / '.git').is_symlink(),
+            'CHECKOUT_MISMATCH')
+    require(read_file(root / '.git/HEAD', 128) == (plan['checkout_commit'] + '\n').encode(), 'CHECKOUT_MISMATCH')
+    check_hash(read_file(root / '.git/config', MAX_INPUT), plan['checkout_config_sha256'], 'CHECKOUT_MISMATCH')
+    approved = {}
+    for entry in entries:
+        meta, raw_path = entry.split(b'\t', 1)
+        mode, kind, oid = meta.split()
+        name = raw_path.decode('utf-8')
+        require(kind == b'blob' and mode in (b'100644', b'100755')
+                and all(part not in ('', '.', '..', '.git') for part in name.split('/')), 'CHECKOUT_MISMATCH')
+        approved[name] = (mode, oid)
+    found = set()
+    directory_names = {parent.as_posix() for name in approved for parent in Path(name).parents}
+    deadline = time.monotonic() + 30
+    for directory, dirs, files in os.walk(root, followlinks=False):
+        require(time.monotonic() < deadline, 'EXECUTION_TIMEOUT')
+        directory = Path(directory)
+        if directory == root and '.git' in dirs:
+            dirs.remove('.git')
+        require(all(not (directory / name).is_symlink()
+                    and (directory / name).relative_to(root).as_posix() in directory_names for name in dirs),
+                'CHECKOUT_DIRTY')
+        for file in files:
+            path = directory / file
+            name = path.relative_to(root).as_posix()
+            require(name in approved, 'CHECKOUT_DIRTY')
+            mode, oid = approved[name]
+            raw = read_file(path, MAX_INPUT)
+            blob = sha1(f'blob {len(raw)}\0'.encode() + raw).hexdigest().encode()
+            executable = bool(path.lstat().st_mode & stat.S_IXUSR)
+            require(blob == oid and executable == (mode == b'100755'), 'CHECKOUT_DIRTY')
+            found.add(name)
+    require(found == approved.keys(), 'CHECKOUT_DIRTY')
+    return hash_bytes(b'\0'.join(entries))
+
+
+def fingerprint_file(path, deadline):
+    try:
+        with path.open('rb') as stream:
+            before = os.fstat(stream.fileno())
+            require(stat.S_ISREG(before.st_mode) and before.st_size <= FILE_LIMIT, 'TOOL_OBSERVATION_FAILED')
+            def checked_read(size):
+                require(time.monotonic() < deadline, 'EXECUTION_TIMEOUT')
+                return stream.read(size)
+            digest = sha256()
+            seen = 0
+            while chunk := checked_read(1024 * 1024):
+                seen += len(chunk)
+                require(seen <= before.st_size, 'TOOL_CHANGED')
+                digest.update(chunk)
+            after = path.stat()
+            stable = lambda meta: (meta.st_dev, meta.st_ino, meta.st_size, meta.st_mtime_ns, meta.st_ctime_ns)
+            require(seen == before.st_size and stable(before) == stable(after), 'TOOL_CHANGED')
+    except OSError:
+        raise Rejected('TOOL_OBSERVATION_FAILED') from None
+    return digest.hexdigest()
+
+
+def package_evidence(package, site, deadline):
+    from importlib.metadata import distributions
+
+    matches = [item for item in distributions(path=[str(site)]) if item.metadata['Name'].lower() == package]
+    require(len(matches) == 1, 'TOOL_OBSERVATION_FAILED')
+    dist = matches[0]
+    entries = [item for item in dist.files or () if item.name == 'RECORD']
+    require(len(entries) == 1, 'PACKAGE_INTEGRITY_MISMATCH')
+    record = read_file(site / entries[0], MAX_INPUT)
+    seen = set()
+    for row in csv.reader(io.StringIO(record.decode('utf-8'))):
+        require(len(row) == 3 and row[0] not in seen, 'PACKAGE_INTEGRITY_MISMATCH')
+        name, recorded, size = row
+        seen.add(name)
+        if not recorded:
+            require(name == str(entries[0]) or name.endswith('.pyc'), 'PACKAGE_INTEGRITY_MISMATCH')
+            continue
+        path = (site / name).resolve()
+        require(path.is_relative_to(site.parent.parent.parent), 'PACKAGE_INTEGRITY_MISMATCH')
+        computed = fingerprint_file(path, deadline)
+        encoded = base64.urlsafe_b64encode(bytes.fromhex(computed)).decode().rstrip('=')
+        require(recorded == 'sha256=' + encoded and size == str(path.stat().st_size), 'PACKAGE_INTEGRITY_MISMATCH')
+    packages = ('pytest', '_pytest') if package == 'pytest' else (package,)
+    for name in packages:
+        for module in (site / name).rglob('*'):
+            require(time.monotonic() < deadline, 'EXECUTION_TIMEOUT')
+            if module.suffix in ('.py', '.so', '.pyd'):
+                require(not module.is_symlink() and module.relative_to(site).as_posix() in seen,
+                        'PACKAGE_INTEGRITY_MISMATCH')
+    return dist.version, hash_bytes(record)
+
+
+def collect_environment(plan):
+    require(sys.platform == 'linux', 'ENVIRONMENT_UNSUPPORTED')
+    root = absolute_path(plan['checkout'])
+    site = absolute_path(plan['site_packages'])
+    require(site == Path(sysconfig.get_path('purelib')).resolve() or
+            site == (Path(sys.executable).parent.parent / 'lib' /
+                     f'python{sys.version_info.major}.{sys.version_info.minor}' / 'site-packages').resolve(),
+            'TOOL_PATH_MISMATCH')
+    deadline = time.monotonic() + 50
+    launcher = absolute_path(plan['runner'])
+    require(not launcher.resolve().is_relative_to(root), 'TOOL_PATH_MISMATCH')
+    paths = {name: absolute_path(plan['tools'][name]) for name in sorted(plan['tools'])}
+    require(len(set(path.resolve() for path in paths.values())) == len(paths), 'TOOL_PATH_MISMATCH')
+    search_path = os.pathsep.join(dict.fromkeys([*(str(paths[name].parent) for name in ('git', 'uv', 'gitleaks')),
+                                               '/usr/bin', '/bin']))
+    for name in ('git', 'uv', 'gitleaks'):
+        picked = shutil.which(name, path=search_path)
+        require(picked is not None and Path(picked).resolve() == paths[name].resolve(), 'TOOL_PATH_MISMATCH')
+    require(all(os.access(path, os.X_OK) for path in paths.values()), 'TOOL_OBSERVATION_FAILED')
+    if plan['browser_profile'] == 'playwright':
+        require(paths['headless-shell'].name in ('chrome-headless-shell', 'headless_shell'),
+                'TOOL_PATH_MISMATCH')
+    paths.update(python=Path(sys.executable), runner=launcher, verifier=Path(__file__).resolve(),
+                 lock=root / 'uv.lock', manifest=root / MANIFEST, skips=root / SKIP_POLICY)
+    observations = []
+    for name, path in paths.items():
+        observations.append({'name': name, 'version': platform.python_version() if name == 'python' else 'file',
+                             'sha256': fingerprint_file(path, deadline), 'path': str(path.resolve())})
+    for package in ('pytest', 'playwright'):
+        release, digest = package_evidence(package, site, deadline)
+        observations.append({'name': package, 'version': release, 'sha256': digest, 'path': str(site)})
+    inputs = {'os': sys.platform, 'architecture': platform.machine(), 'profile': plan['browser_profile'],
+              'path': search_path, 'tools': observations}
+    environment = {'os': inputs['os'], 'architecture': inputs['architecture'],
+                   'fingerprint_sha256': hash_bytes(canonical(inputs))}
+    tools = [{key: row[key] for key in ('name', 'version', 'sha256')} for row in observations]
+    return environment, tools, inputs
+
+
+def canonical(value):
+    return (json.dumps(value, sort_keys=True, ensure_ascii=True) + '\n').encode()
+
+
+def pytest_runner(output, site):
+    # Existing bytecode caches in the installed environment are outside RECORD.
+    sys.pycache_prefix = str(output / 'isolated-python-cache')
+    sys.path.append(site)
+    import pytest
+
+    # The pinned pytest installation is loaded before candidate imports.
+    sys.path.insert(0, str(Path.cwd() / 'src'))
+    rows = {}
+    collected = []
+
+    class Reports:
+        def pytest_collection_finish(self, session):
+            for item in session.items:
+                collected.append(item.nodeid)
+                item.user_properties.append(('krx_nodeid', item.nodeid))
+
+        def pytest_runtest_logreport(self, report):
+            rows.setdefault(report.nodeid, {})[report.when] = report.outcome
+
+    rc = int(pytest.main(['-q', '-p', 'no:cacheprovider', '-c', 'pyproject.toml',
+                          '--junitxml', str(output / 'junit.xml'), '-o', 'junit_family=xunit1'],
+                         plugins=[Reports()]))
+    results = []
+    for node, phases in rows.items():
+        values = tuple(phases.get(phase) for phase in ('setup', 'call', 'teardown'))
+        if values[0] == 'failed' or values[2] == 'failed':
+            outcome = 'ERROR'
+        elif 'skipped' in values:
+            outcome = 'SKIP'
+        elif values[1] == 'failed':
+            outcome = 'FAIL'
+        elif values == ('passed', 'passed', 'passed'):
+            outcome = 'PASS'
+        else:
+            continue
+        results.append({'test_id': node, 'outcome': outcome})
+    summary = summarize(collected, results, rc)
+    write_evidence_file(output / 'pytest-events.json', canonical(summary | {
+        'collected_test_ids': collected, 'test_results': results,
+    }))
+    print(SUMMARY_PREFIX.decode() + canonical(summary).decode().strip(), flush=True)
+    return rc
+
+
+def summarize(collected, results, rc):
+    return {'collected': len(collected), 'executed': len(results), 'exit_code': rc,
+            'outcomes': {kind: sum(row['outcome'] == kind for row in results) for kind in OUTCOMES}}
+
+
+def junit_results(raw):
+    # ElementTree never resolves external resources here; reject declarations
+    # and bound size, tree depth and element count before interpreting records.
+    require(b'<!' not in raw and b'\0' not in raw and len(raw) <= MAX_INPUT, 'JUNIT_INVALID')
+    parser = ElementTree.XMLPullParser(events=('start', 'end'))
+    depth = count = 0
+    roots = []
+    try:
+        raw.decode('utf-8')
+        for position in range(0, len(raw), 16384):
+            parser.feed(raw[position:position + 16384])
+            for event, node in parser.read_events():
+                if event == 'start':
+                    depth += 1
+                    count += 1
+                    require(depth <= 12 and count <= 50000, 'JUNIT_INVALID')
+                    if depth == 1:
+                        roots.append(node)
+                else:
+                    depth -= 1
+        parser.close()
+    except (ElementTree.ParseError, UnicodeError):
+        raise Rejected('JUNIT_INVALID') from None
+    require(len(roots) == 1 and roots[0].tag == 'testsuites' and len(roots[0]) == 1, 'JUNIT_INVALID')
+    suite = roots[0][0]
+    require(suite.tag == 'testsuite' and all(child.tag in ('testcase', 'properties') for child in suite),
+            'JUNIT_INVALID')
+    results = {}
+    for case in suite.findall('testcase'):
+        keys = case.findall('./properties/property[@name="krx_nodeid"]')
+        require(len(keys) == 1 and keys[0].get('value'), 'JUNIT_ID_AMBIGUOUS')
+        node = keys[0].get('value')
+        require(node not in results, 'JUNIT_ID_AMBIGUOUS')
+        kinds = {'error': 'ERROR', 'failure': 'FAIL', 'skipped': 'SKIP'}
+        require(all(child.tag in (*kinds, 'properties', 'system-out', 'system-err') for child in case),
+                'JUNIT_INVALID')
+        outcomes = [kinds[child.tag] for child in case if child.tag in kinds]
+        require(len(outcomes) <= 1, 'JUNIT_ID_AMBIGUOUS')
+        results[node] = outcomes[0] if outcomes else 'PASS'
+    for field, kind in (('tests', None), ('errors', 'ERROR'), ('failures', 'FAIL'), ('skipped', 'SKIP')):
+        expected = len(results) if kind is None else list(results.values()).count(kind)
+        require(suite.get(field) == str(expected), 'JUNIT_MISMATCH')
+    return results
+
+
+def convert_pytest(junit, events_raw, log, exit_code):
+    events = decode_json(events_raw)
+    shape(events, 'collected_test_ids test_results collected executed exit_code outcomes')
+    collected = ids(events['collected_test_ids'])
+    require(bool(collected), 'COLLECTION_EMPTY')
+    require(type(events['test_results']) is list, 'SCHEMA_INVALID')
+    for row in events['test_results']:
+        shape(row, 'test_id outcome')
+        label(row['test_id'])
+        require(row['outcome'] in OUTCOMES, 'SCHEMA_INVALID')
+    results = {row['test_id']: row for row in events['test_results']}
+    require(len(results) == len(events['test_results']), 'TEST_IDS_MISMATCH')
+    require(collected == results.keys(), 'EXECUTION_MISSING')
+    require(junit_results(junit) == {node: row['outcome'] for node, row in results.items()}, 'JUNIT_MISMATCH')
+    summary = summarize(collected, list(results.values()), exit_code)
+    claimed = {key: events[key] for key in summary}
+    require(canonical(claimed) == canonical(summary), 'RESULT_SUMMARY_MISMATCH')
+    lines = [line for line in log.splitlines() if line.startswith(SUMMARY_PREFIX)]
+    require(len(lines) == 1 and lines[0] == SUMMARY_PREFIX + canonical(summary).strip(),
+            'LOG_SUMMARY_MISMATCH')
+    failed = summary['outcomes']['ERROR'] + summary['outcomes']['FAIL']
+    require(exit_code == (1 if failed else 0), 'RESULT_SUMMARY_MISMATCH')
+    return canonical({key: events[key] for key in ('collected_test_ids', 'test_results')}), summary
+
+
+def execution_approval(plan, approval_path, observed):
+    raw = read_file(approval_path, MAX_INPUT)
+    check_hash(raw, plan['approval_sha256'], 'AUTHORITY_UNVERIFIED')
+    approval = decode_json(raw)
+    shape(approval, IDENTITY + ' required_test_ids approved_new_test_ids approved_skips expected_tools '
+          'approved_by approval_scope resource_policy')
+    identity(approval)
+    require((approval['trusted_baseline_commit'], approval['candidate_commit'], approval['candidate_tree'])
+            == (plan['base'], plan['candidate'], plan['tree']), 'SCOPE_MISMATCH')
+    environment, tools, inspected = observed
+    require(environment == approval['environment']
+            and tools_by_name(tools) == tools_by_name(approval['expected_tools']), 'FINGERPRINT_MISMATCH')
+    require(approval['runner_sha256'] == next(row['sha256'] for row in tools if row['name'] == 'runner'),
+            'FINGERPRINT_MISMATCH')
+    return approval
+
+
+def produce_execution(args, output):
+    plan = read_execution_plan(args.plan, args.plan_sha256)
+    checkout = absolute_path(plan['checkout'])
+    output_dir = args.output_dir.resolve()
+    require(not output_dir.is_relative_to(checkout), 'INVALID_PATH')
+    entries = observe_git(plan)
+    before = observe_checkout(plan, entries)
+    observed = collect_environment(plan)
+    approval = execution_approval(plan, args.approval, observed)
+    manifest = read_file(checkout / MANIFEST, MAX_INPUT)
+    skip_raw = read_file(checkout / SKIP_POLICY, MAX_INPUT)
+    check_hash(manifest, approval['test_manifest_sha256'])
+    check_hash(skip_raw, approval['policy_sha256'])
+    approval_fields(approval, manifest_ids(manifest), skip_policy(skip_raw))
+    require(timestamp(approval['approval_scope']['valid_from']) <= datetime.now(timezone.utc)
+            <= timestamp(approval['approval_scope']['valid_until']), 'SCOPE_MISMATCH')
+    read_resources = read_file(args.resources, MAX_INPUT)
+    shape(approval['resource_policy'], 'policy_id policy_sha256')
+    check_hash(read_resources, approval['resource_policy']['policy_sha256'])
+    caps = validate_resources(read_resources)
+    require(caps['policy_id'] == approval['resource_policy']['policy_id'], 'RESOURCE_POLICY_UNAPPROVED')
+    args.runner = absolute_path(plan['runner'])
+    args.runner_sha256 = approval['runner_sha256']
+    args.resource_sha256 = approval['resource_policy']['policy_sha256']
+    args.cwd = checkout
+    env = {'PATH': observed[2]['path'], 'LC_ALL': 'C.UTF-8', 'HOME': str(output_dir),
+           'XDG_CACHE_HOME': str(output_dir / 'cache'), 'TMPDIR': str(output_dir),
+           'PYTEST_DISABLE_PLUGIN_AUTOLOAD': '1', 'PYTHONDONTWRITEBYTECODE': '1', 'KRX_PRIVATE_DIR': '',
+           'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull,
+           'KRX_CHROMIUM_EXECUTABLE': plan['tools']['chromium']}
+    failure = None
+    try:
+        supervise_to_disk(args, output, runner_args=('_pytest', str(output_dir), plan['site_packages']),
+                          environment=env)
+    except Rejected as error:
+        failure = error
+    after = observe_checkout(plan, entries)
+    require(after == before and collect_environment(plan) == observed, 'EXECUTION_INPUT_CHANGED')
+    if failure is not None and failure.code != 'EXECUTION_FAILED':
+        raise failure
+    supervision = output_dir / 'supervision.json'
+    record = decode_json(read_file(supervision, caps['input_bytes']))
+    files, converted, summary = execution_outputs(output_dir, record, caps)
+    expected = ids(approval['required_test_ids']) | ids(approval['approved_new_test_ids'])
+    actual = ids(decode_json(converted)['collected_test_ids'])
+    require(actual == expected, 'TEST_IDS_MISMATCH')
+    write_evidence_file(output_dir / 'results.json', converted)
+    write_evidence_file(output_dir / 'execution.json', canonical({
+        'schema_version': 1, 'plan_sha256': args.plan_sha256, 'checkout': plan['checkout'],
+        'checkout_kind': plan['checkout_kind'], 'checkout_commit': plan['checkout_commit'],
+        'tree': plan['tree'], 'policy_commit': plan['policy_commit'], 'before': before, 'after': after,
+        'environment': observed[0], 'tools': observed[1], 'environment_inputs': observed[2],
+        'converter_sha256': next(row['sha256'] for row in observed[1] if row['name'] == 'verifier'),
+        'files': files | {'results.json': hash_bytes(converted)}, 'summary': summary,
+        'conversion_status': 'converted',
+    }))
+    if failure is not None:
+        raise failure
+    output['reason'] = 'EXECUTION_EVIDENCE_COLLECTED'
+
+
+def execution_outputs(directory, record, caps):
+    bounds = {'junit.xml': min(caps['input_bytes'], caps['file_bytes']), 'pytest-events.json': caps['input_bytes'],
+              'raw.log': caps['output_bytes'], 'supervision.json': caps['input_bytes']}
+    streams = {name: read_file(directory / name, limit) for name, limit in bounds.items()}
+    check_hash(streams['raw.log'], record['raw_log_sha256'], 'INTEGRITY_MISMATCH')
+    converted, summary = convert_pytest(streams['junit.xml'], streams['pytest-events.json'],
+                                       streams['raw.log'], record['execution_exit_code'])
+    return {name: hash_bytes(raw) for name, raw in streams.items()}, converted, summary
+
+
+def verify_connected_execution(args):
+    plan = read_execution_plan(args.plan, args.plan_sha256)
+    directory = args.execution_dir
+    caps = validate_resources(read_file(args.resources, MAX_INPUT))
+    raw = read_file(directory / 'execution.json', caps['input_bytes'])
+    check_hash(raw, args.execution_sha256, 'AUTHORITY_UNVERIFIED')
+    execution = decode_json(raw)
+    shape(execution, 'schema_version plan_sha256 checkout checkout_kind checkout_commit tree policy_commit '
+          'before after environment tools environment_inputs converter_sha256 files summary conversion_status')
+    version(execution)
+    require(execution['plan_sha256'] == args.plan_sha256 and execution['conversion_status'] == 'converted'
+            and all(execution[key] == plan[key] for key in ('checkout', 'checkout_kind', 'checkout_commit',
+                                                          'tree', 'policy_commit')), 'SCOPE_MISMATCH')
+    entries = observe_git(plan)
+    checkout_fingerprint = observe_checkout(plan, entries)
+    require(execution['before'] == execution['after'] == checkout_fingerprint, 'CHECKOUT_MISMATCH')
+    current = collect_environment(plan)
+    require((execution['environment'], execution['tools'], execution['environment_inputs']) == current,
+            'FINGERPRINT_MISMATCH')
+    approval = execution_approval(plan, args.approval, current)
+    require(execution['converter_sha256'] == next(row['sha256'] for row in current[1] if row['name'] == 'verifier'),
+            'FINGERPRINT_MISMATCH')
+    record = decode_json(read_file(directory / 'supervision.json', caps['input_bytes']))
+    require(type(record.get('execution_exit_code')) is int and record['execution_exit_code'] == 0,
+            'EXECUTION_FAILED')
+    files, converted, summary = execution_outputs(directory, record, caps)
+    require(summary['outcomes']['SKIP'] == 0, 'SKIP_NOT_APPROVED')
+    require(execution['files'] == files | {'results.json': hash_bytes(converted)}
+            and canonical(execution['summary']) == canonical(summary), 'INTEGRITY_MISMATCH')
+    require(read_file(directory / 'results.json', caps['input_bytes']) == converted, 'INTEGRITY_MISMATCH')
+    authority = decode_json(read_file(args.authority, caps['input_bytes']))
+    require(authority.get('policy_commit') == plan['policy_commit'], 'POLICY_LINEAGE_MISMATCH')
+    require(ids(decode_json(converted)['collected_test_ids']) ==
+            ids(approval['required_test_ids']) | ids(approval['approved_new_test_ids']), 'TEST_IDS_MISMATCH')
+    args.results, args.log, args.supervision = (directory / name for name in
+                                               ('results.json', 'raw.log', 'supervision.json'))
+    args.runner = absolute_path(plan['runner'])
+    return verify_evidence(args, args.authority_sha256, args.observation_sha256, args.repository,
+                           datetime.now(timezone.utc))
+
+
 class EvidenceParser(argparse.ArgumentParser):
     def error(self, _message):
         raise Rejected('SCHEMA_INVALID')
@@ -680,6 +1191,18 @@ def parser():
         supervise_command.add_argument('--' + name, type=valid_path, required=True)
     supervise_command.add_argument('--runner-sha256', required=True)
     supervise_command.add_argument('--resource-sha256', required=True)
+    execute = commands.add_parser('execute')
+    connected = commands.add_parser('verify-execution')
+    for command in (execute, connected):
+        command.add_argument('--plan', type=valid_path, required=True)
+        command.add_argument('--plan-sha256', required=True)
+        command.add_argument('--approval', type=valid_path, required=True)
+        command.add_argument('--resources', type=valid_path, required=True)
+    execute.add_argument('--output-dir', type=valid_path, required=True)
+    for name in ('repository', 'authority', 'observation', 'receipt', 'execution-dir'):
+        connected.add_argument('--' + name, type=valid_path, required=True)
+    for name in ('authority', 'observation', 'execution'):
+        connected.add_argument('--' + name + '-sha256', required=True)
     return root
 
 
@@ -696,6 +1219,12 @@ def main(argv=None):
                 args.repository, datetime.now(timezone.utc),
             )
             output.update(reason='EVIDENCE_MATCHED', contract_matched=True, execution_exit_code=0)
+        elif args.mode == 'verify-execution':
+            output['candidate_commit'] = verify_connected_execution(args)
+            output.update(reason='EVIDENCE_MATCHED', contract_matched=True, execution_exit_code=0,
+                          execution_evidence_verified=True)
+        elif args.mode == 'execute':
+            produce_execution(args, output)
         else:
             supervise_to_disk(args, output)
         status = 0
@@ -710,4 +1239,6 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
+    if len(sys.argv) == 4 and sys.argv[1] == '_pytest':
+        raise SystemExit(pytest_runner(Path(sys.argv[2]), sys.argv[3]))
     raise SystemExit(main())
