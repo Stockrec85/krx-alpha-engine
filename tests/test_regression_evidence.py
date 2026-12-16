@@ -821,3 +821,257 @@ def test_pm19_policy_bytes_mutation_fails_lineage(connected_checkout):
     plan.update(candidate=git(repo, 'rev-parse', 'HEAD'), checkout_commit=git(repo, 'rev-parse', 'HEAD'),
                 tree=git(repo, 'rev-parse', 'HEAD^{tree}'))
     rejects('POLICY_LINEAGE_MISMATCH', lambda: verifier.observe_git(plan))
+
+
+@pytest.fixture
+def pm19b_authority(execution, connected_checkout, monkeypatch):
+    paths = execution.paths
+    plan = connected_checkout
+    checkout = Path(plan['checkout'])
+    validity = paths.authority.parent / 'validity.json'
+    plan_path = validity.parent / 'plan.json'
+    execution.approval.update(
+        candidate_commit=plan['candidate'], candidate_tree=plan['tree'],
+        trusted_baseline_commit=plan['base'],
+    )
+    lifecycle_policy = {'schema_version': 1, 'approval_types': {
+        'development': {'max_validity_seconds': 120, 'clock_skew_seconds': 2},
+    }}
+    authority = {'schema_version': 2, 'authority_kind': 'synthetic', 'state': 'active',
+                 'issuer': execution.approval['approved_by'], 'approval_type': 'development',
+                 'issued_at': execution.approval['approval_scope']['valid_from'],
+                 'policy_commit': plan['base']}
+    plan.update(runner=str(paths.runner), browser_profile='system-chromium',
+                site_packages=str(validity.parent),
+                tools={name: '/usr/bin/git' if name == 'git' else str(validity.parent / name)
+                       for name in verifier.EXECUTION_TOOLS})
+    args = SimpleNamespace(authority=paths.authority, approval=paths.approval, plan=plan_path,
+                           validity_policy=validity, resources=paths.resources, allow_synthetic_authority=True,
+                           output_dir=validity.parent / 'execute-output')
+    monkeypatch.setattr(verifier, 'utc_clock', lambda: execution.now)
+
+    def prepare():
+        authority['approval_sha256'] = plan['approval_sha256'] = write(paths.approval, execution.approval)
+        authority['validity_policy_sha256'] = args.validity_policy_sha256 = write(validity, lifecycle_policy)
+        authority['plan_sha256'] = args.plan_sha256 = write(plan_path, plan)
+        args.authority_sha256 = write(paths.authority, authority)
+
+    prepare()
+    return SimpleNamespace(execution=execution, args=args, plan=plan, authority=authority,
+                           policy=lifecycle_policy, prepare=prepare, checkout=checkout)
+
+
+def test_pm19b_accepts_pinned_authority_before_checkout(pm19b_authority):
+    state = pm19b_authority
+    binding = verifier.execution_preflight(state.args)
+    assert binding.approval == state.execution.approval and binding.plan == state.plan
+
+
+@pytest.mark.parametrize(('change', 'reason'), [
+    ('pin-none', 'AUTHORITY_PIN_REQUIRED'), ('missing', 'AUTHORITY_UNAVAILABLE'),
+    ('pin-bad-json', 'AUTHORITY_PIN_MISMATCH'), ('bad-json', 'JSON_INVALID'),
+    ('version', 'SCHEMA_UNSUPPORTED'), ('unknown', 'SCHEMA_INVALID'),
+    ('approval', 'APPROVAL_PIN_MISMATCH'), ('issuer', 'AUTHORITY_ISSUER_MISMATCH'),
+    ('scope', 'SCOPE_MISMATCH'), ('repo', 'SCOPE_MISMATCH'),
+    ('base', 'SCOPE_MISMATCH'), ('head', 'SCOPE_MISMATCH'), ('tree', 'SCOPE_MISMATCH'),
+    ('policy-commit', 'AUTHORITY_BINDING_MISMATCH'), ('policy-hash', 'AUTHORITY_BINDING_MISMATCH'),
+    ('kind', 'AUTHORITY_KIND_UNAPPROVED'), ('synthetic-disabled', 'AUTHORITY_KIND_UNAPPROVED'),
+    ('inactive', 'AUTHORITY_INACTIVE'), ('self', 'AUTHORITY_PATH_UNAPPROVED'),
+    ('plan', 'AUTHORITY_BINDING_MISMATCH'), ('execution-kind', 'AUTHORITY_UNVERIFIED'),
+])
+def test_pm19b_preflight_refuses_invalid_authority_before_candidate(pm19b_authority, monkeypatch, change, reason):
+    state = pm19b_authority
+    args = state.args
+    sentinel = args.output_dir.parent / 'started'
+    monkeypatch.setattr(verifier, 'observe_git', lambda *_: sentinel.touch())
+    if change == 'pin-none':
+        args.authority_sha256 = None
+    elif change == 'missing':
+        args.authority.unlink()
+    elif change in ('pin-bad-json', 'bad-json'):
+        args.authority.write_bytes(b'{malformed')
+        if change == 'bad-json':
+            args.authority_sha256 = digest(args.authority)
+    elif change == 'approval':
+        args.approval.write_bytes(b'{}\n')
+    elif change == 'synthetic-disabled':
+        args.allow_synthetic_authority = False
+    elif change == 'self':
+        args.authority = state.checkout / 'candidate-authority.json'
+        args.authority_sha256 = write(args.authority, state.authority)
+    elif change == 'plan':
+        args.plan_sha256 = 'e' * 64
+    elif change == 'execution-kind':
+        plan = state.plan | {'checkout_kind': 'test-merge'}
+        write(args.plan, plan)
+    else:
+        if change in ('scope', 'repo', 'base', 'head', 'tree'):
+            approval = state.execution.approval
+            if change == 'scope':
+                approval['approval_scope']['ref'] = 'refs/heads/main'
+            else:
+                field = {'repo': 'repository', 'base': 'trusted_baseline_commit',
+                         'head': 'candidate_commit', 'tree': 'candidate_tree'}[change]
+                approval[field] = 'other-repo' if change == 'repo' else 'e' * 40
+            state.prepare()
+        else:
+            key, value = {
+                'version': ('schema_version', 1), 'unknown': ('unexpected', True),
+                'issuer': ('issuer', 'different'), 'policy-commit': ('policy_commit', 'e' * 40),
+                'policy-hash': ('validity_policy_sha256', 'e' * 64), 'kind': ('authority_kind', 'owner'),
+                'inactive': ('state', 'withdrawn'),
+            }[change]
+            state.authority[key] = value
+            args.authority_sha256 = write(args.authority, state.authority)
+
+    output = {}
+    rejects(reason, lambda: verifier.produce_execution(args, output))
+    assert output['candidate_started'] is False
+    assert not sentinel.exists() and not args.output_dir.exists()
+
+
+@pytest.mark.parametrize(('case', 'reason'), [
+    ('active', None), ('start', None), ('exact-max', None),
+    ('expired', 'APPROVAL_EXPIRED'), ('end', 'APPROVAL_EXPIRED'),
+    ('future-issue', 'APPROVAL_ISSUED_IN_FUTURE'), ('pending', 'APPROVAL_NOT_YET_VALID'),
+    ('reverse', 'APPROVAL_WINDOW_INVALID'), ('zero', 'APPROVAL_WINDOW_INVALID'),
+    ('too-long', 'APPROVAL_MAX_PERIOD_EXCEEDED'), ('bad-date', 'SCHEMA_INVALID'),
+    ('naive', 'SCHEMA_INVALID'), ('offset', 'SCHEMA_INVALID'),
+    ('bad-max', 'APPROVAL_POLICY_INVALID'), ('missing-max', 'SCHEMA_INVALID'),
+    ('wrong-type', 'APPROVAL_TYPE_UNSUPPORTED'),
+])
+def test_pm19b_enforces_approval_boundaries(pm19b_authority, case, reason):
+    state = pm19b_authority
+    scope = state.execution.approval['approval_scope']
+    now = state.execution.now
+    if case == 'start':
+        scope['valid_from'] = stamp(now)
+    elif case in ('end', 'expired'):
+        scope['valid_until'] = stamp(now - timedelta(seconds=10 if case == 'expired' else 0))
+    elif case == 'future-issue':
+        scope['valid_from'] = stamp(now + timedelta(seconds=2))
+        state.authority['issued_at'] = stamp(now + timedelta(seconds=1))
+    elif case == 'pending':
+        scope['valid_from'] = stamp(now + timedelta(seconds=1))
+    elif case == 'reverse':
+        scope['valid_until'] = stamp(now - timedelta(minutes=1, seconds=1))
+    elif case == 'zero':
+        scope['valid_until'] = scope['valid_from']
+    elif case == 'too-long':
+        scope['valid_until'] = stamp(now + timedelta(minutes=1, microseconds=1))
+    elif case == 'bad-date':
+        scope['valid_until'] = '2026-02-30T00:00:00Z'
+    elif case == 'naive':
+        scope['valid_until'] = '2026-12-16T01:00:00'
+    elif case == 'offset':
+        scope['valid_until'] = '2026-12-16T01:00:00+09:00'
+    elif case == 'bad-max':
+        state.policy['approval_types']['development']['max_validity_seconds'] = True
+    elif case == 'missing-max':
+        del state.policy['approval_types']['development']['max_validity_seconds']
+    elif case == 'wrong-type':
+        state.authority['approval_type'] = 'official-ci'
+    state.prepare()
+    if reason:
+        rejects(reason, lambda: verifier.execution_preflight(state.args))
+    else:
+        assert verifier.execution_preflight(state.args).approval == state.execution.approval
+
+
+def test_pm19b_pin_checked_before_processing_authority_in_connected_verify(pm19b_authority):
+    args = pm19b_authority.args
+    args.authority.write_bytes(b'{"bad":1,"bad":2}')
+    rejects('AUTHORITY_PIN_MISMATCH', lambda: verifier.verify_connected_execution(args))
+
+
+def test_pm19b_authority_binding_invalidates_old_approval_when_renewed(pm19b_authority):
+    state = pm19b_authority
+    old = verifier.execution_preflight(state.args)
+    assert verifier.execution_preflight(state.args) == old  # Same immutable scope can be retried.
+    authority_pin = state.args.authority_sha256
+    scope = state.execution.approval['approval_scope']
+    scope['approval_reference'] = 'fresh-synthetic-approval'
+    state.prepare()
+    fresh = verifier.execution_preflight(state.args)
+    assert old.bindings() != fresh.bindings()
+    state.args.authority_sha256 = authority_pin
+    rejects('AUTHORITY_PIN_MISMATCH', lambda: verifier.execution_preflight(state.args))
+
+
+def test_pm19b_clock_skew_fails_closed(monkeypatch, execution):
+    monkeypatch.setattr(verifier.time, 'monotonic', lambda: 112)
+    now = execution.now
+    verifier.approval_clock_consistent(now, 100, now + timedelta(seconds=10), 2)
+    rejects('APPROVAL_CLOCK_SKEW',
+            lambda: verifier.approval_clock_consistent(now, 100, now + timedelta(seconds=9), 2))
+
+
+def test_pm19b_lifecycle_rejects_finish_at_expiry(pm19b_authority):
+    binding = verifier.execution_preflight(pm19b_authority.args)
+    now = pm19b_authority.execution.now
+    record = {'started_at': stamp(now), 'finished_at': stamp(binding.expires_at)}
+    rejects('APPROVAL_EXPIRED_DURING_EXECUTION',
+            lambda: verifier.validate_run_lifecycle(binding, now, record, binding.expires_at))
+
+
+@LINUX_USER
+def test_pm19b_launch_guard_blocks_real_runner_before_popen(execution):
+    paths = execution.paths
+    marker = paths.runner.parent / 'runner-started'
+    paths.runner.write_text(f'from pathlib import Path\nPath({str(marker)!r}).touch()\n')
+
+    def guard():
+        raise verifier.Rejected('APPROVAL_EXPIRED')
+
+    with pytest.raises(verifier.SupervisionFailed, match='^APPROVAL_EXPIRED$') as failure:
+        verifier.supervise(paths.runner, digest(paths.runner), paths.resources, digest(paths.resources),
+                           marker.parent, launch_guard=guard)
+    assert not marker.exists()
+    assert failure.value.log is None and failure.value.record['execution_exit_code'] is None
+
+
+@pytest.mark.parametrize(('change', 'reason'), [
+    ('expired', 'APPROVAL_EXPIRED_DURING_EXECUTION'),
+    ('approval-mutated', 'APPROVAL_PIN_MISMATCH'),
+    ('resource-mutated', 'RESOURCE_POLICY_UNAPPROVED'),
+])
+def test_pm19b_retains_failed_postflight_evidence(pm19b_authority, monkeypatch, change, reason):
+    state = pm19b_authority
+    args = state.args
+    approval = state.execution.approval
+    observed = (approval['environment'], [
+        {'name': 'runner', 'sha256': approval['runner_sha256'], 'version': 'fixture'},
+    ], {'path': '/usr/bin:/bin'})
+    approval['expected_tools'] = observed[1]
+    state.prepare()
+    clock_now = state.execution.now
+    timed = change == 'expired'
+    if timed:
+        scope = approval['approval_scope']
+        scope['valid_until'] = stamp(clock_now + timedelta(seconds=1))
+        state.prepare()
+
+    monkeypatch.setattr(verifier, 'collect_environment', lambda _plan: observed)
+    monkeypatch.setattr(verifier, 'approval_clock_consistent', lambda *_: None)
+
+    def launched(_args, output, *, launch_guard, **_options):
+        launch_guard()
+        args.output_dir.mkdir()
+        finished = clock_now + timedelta(seconds=1) if timed else clock_now
+        if change == 'approval-mutated':
+            args.approval.write_bytes(b'{}\n')
+        if change == 'resource-mutated':
+            args.resources.write_bytes(b'{}\n')
+        state.execution.now = finished
+        write(args.output_dir / 'supervision.json', {'started_at': stamp(clock_now), 'finished_at': stamp(finished)})
+        (args.output_dir / 'raw.log').write_bytes(b'synthetic captured log\n')
+        output.update(candidate_started=True, execution_exit_code=0)
+
+    monkeypatch.setattr(verifier, 'supervise_to_disk', launched)
+    output = {}
+    rejects(reason, lambda: verifier.produce_execution(args, output))
+    lifecycle = json.loads((args.output_dir / 'approval-lifecycle.json').read_bytes())
+    assert lifecycle['candidate_started'] is True and lifecycle['postflight'] == reason
+    assert output['stage'] == 'authority_postflight'
+    assert (args.output_dir / 'raw.log').read_bytes() == b'synthetic captured log\n'
+    assert not (args.output_dir / 'execution.json').exists()

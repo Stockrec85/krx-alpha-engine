@@ -11,6 +11,7 @@ import base64
 import csv
 from hashlib import sha1
 import io
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -339,17 +340,20 @@ def policy_bytes(repository, commit, path, limit):
     return raw
 
 
-def verify_evidence(inputs, authority_pin, observation_pin, repository, now):
+def verify_evidence(inputs, authority_pin, observation_pin, repository, now, *, binding=None):
     # Pins arrive through trusted channels. A caller who chooses its own pins
     # can create a consistent synthetic record, never official authorization.
     require(authority_pin is not None and observation_pin is not None, 'AUTHORITY_UNVERIFIED')
-    authority_raw = read_file(inputs.authority, MAX_INPUT)
-    check_hash(authority_raw, authority_pin, 'AUTHORITY_UNVERIFIED')
-    authority = decode_json(authority_raw)
-    shape(authority, 'schema_version approval_sha256 policy_commit')
-    version(authority)
-    approval_raw = read_file(inputs.approval, MAX_INPUT)
-    check_hash(approval_raw, authority['approval_sha256'], 'AUTHORITY_UNVERIFIED')
+    if binding is None:
+        authority_raw = read_file(inputs.authority, MAX_INPUT)
+        check_hash(authority_raw, authority_pin, 'AUTHORITY_UNVERIFIED')
+        authority = decode_json(authority_raw)
+        shape(authority, 'schema_version approval_sha256 policy_commit')
+        version(authority)
+        approval_raw = read_file(inputs.approval, MAX_INPUT)
+        check_hash(approval_raw, authority['approval_sha256'], 'AUTHORITY_UNVERIFIED')
+    else:
+        authority_raw, authority, approval_raw = binding.authority_raw, binding.authority, binding.approval_raw
     approval = decode_json(approval_raw)
     # Check shape before extracting any nested values.
     shape(approval, IDENTITY + ' required_test_ids approved_new_test_ids approved_skips expected_tools '
@@ -538,7 +542,7 @@ def capture_output(stream, output_limit, deadline, buffer, record):
                 raise Rejected('RESOURCE_EXCEEDED')
 
 
-def run_bounded(code, caps, cwd, buffer, record, *, runner_args=(), environment=None):
+def run_bounded(code, caps, cwd, buffer, record, *, runner_args=(), environment=None, launch_guard=None):
     import tempfile
 
     # The setup marker is separate from the runner log and is written only
@@ -546,6 +550,8 @@ def run_bounded(code, caps, cwd, buffer, record, *, runner_args=(), environment=
     with tempfile.TemporaryFile() as staged, tempfile.TemporaryFile() as setup:
         staged.write(code)
         staged.seek(0)
+        if launch_guard is not None:
+            launch_guard()
         started = utc_now()
         deadline = time.monotonic() + caps['timeout_seconds']
         process = subprocess.Popen(
@@ -583,7 +589,7 @@ def run_bounded(code, caps, cwd, buffer, record, *, runner_args=(), environment=
         require(record['enforcement'] is not None, 'RESOURCE_UNSUPPORTED')
 
 
-def supervise(runner, runner_pin, resource_record, resource_pin, cwd, *, runner_args=(), environment=None):
+def supervise(runner, runner_pin, resource_record, resource_pin, cwd, *, runner_args=(), environment=None, launch_guard=None):
     """Bound a pinned runner and retain diagnostic evidence of failed starts and runs."""
     record = {
         'schema_version': 2, 'status': 'failed', 'reason': None, 'stage': 'preflight',
@@ -605,7 +611,10 @@ def supervise(runner, runner_pin, resource_record, resource_pin, cwd, *, runner_
         code = read_file(runner, caps['input_bytes'])
         check_hash(code, runner_pin)
         record.update(runner_sha256=runner_pin, stage='launch')
-        run_bounded(code, caps, cwd, buffer, record, runner_args=runner_args, environment=environment)
+        child_options = {'runner_args': runner_args, 'environment': environment}
+        if launch_guard is not None:
+            child_options['launch_guard'] = launch_guard
+        run_bounded(code, caps, cwd, buffer, record, **child_options)
         record.update(status='completed', reason='SUPERVISION_COMPLETED')
     except Rejected as error:
         record.update(reason=error.code,
@@ -658,6 +667,8 @@ def supervise_to_disk(args, output, **child_options):
         record['execution_reason'] = record['reason']
         record.update(reason='EVIDENCE_WRITE_FAILED', stage='evidence_write')
     output.update({key: record[key] for key in ('execution_exit_code', 'stage', 'log_status')})
+    if args.mode == 'execute':
+        output['candidate_started'] = record['started_at'] is not None
     record_path = args.output_dir / 'supervision.json'
     try:
         write_evidence_file(record_path, (json.dumps(record, sort_keys=True) + '\n').encode())
@@ -1043,15 +1054,150 @@ def convert_pytest(junit, events_raw, log, exit_code):
     return canonical({key: events[key] for key in ('collected_test_ids', 'test_results')}), summary
 
 
-def execution_approval(plan, approval_path, observed):
-    raw = read_file(approval_path, MAX_INPUT)
-    check_hash(raw, plan['approval_sha256'], 'AUTHORITY_UNVERIFIED')
-    approval = decode_json(raw)
+@dataclass(frozen=True)
+class ExecutionAuthority:
+    authority_raw: bytes
+    approval_raw: bytes
+    authority: dict
+    approval: dict
+    plan: dict
+    issued_at: datetime
+    valid_from: datetime
+    expires_at: datetime
+    clock_skew_seconds: int
+
+    def require_active(self, now):
+        require(now >= self.issued_at, 'APPROVAL_ISSUED_IN_FUTURE')
+        require(now >= self.valid_from, 'APPROVAL_NOT_YET_VALID')
+        require(now < self.expires_at, 'APPROVAL_EXPIRED')
+
+    def bindings(self):
+        return {
+            'authority_sha256': hash_bytes(self.authority_raw),
+            'approval_sha256': hash_bytes(self.approval_raw),
+            'validity_policy_sha256': self.authority['validity_policy_sha256'],
+            'plan_sha256': self.authority['plan_sha256'],
+            'approval_type': self.authority['approval_type'],
+            'candidate_commit': self.plan['candidate'], 'candidate_tree': self.plan['tree'],
+            'expires_at': self.approval['approval_scope']['valid_until'],
+        }
+
+
+def utc_clock():
+    try:
+        now = datetime.now(timezone.utc)
+        require(now.tzinfo is timezone.utc, 'APPROVAL_CLOCK_FAILED')
+        return now
+    except (OSError, OverflowError, ValueError):
+        raise Rejected('APPROVAL_CLOCK_FAILED') from None
+
+
+def pinned_document(path, pin, reason):
+    require(pin is not None, 'AUTHORITY_PIN_REQUIRED')
+    try:
+        raw = read_file(path, MAX_INPUT)
+    except Rejected as error:
+        if error.code != 'RESULT_UNAVAILABLE':
+            raise
+        raise Rejected(reason + '_UNAVAILABLE') from None
+    check_hash(raw, pin, reason + '_PIN_MISMATCH')
+    return raw
+
+
+def approval_validity(approval, authority, policy_raw):
+    policy = decode_json(policy_raw)
+    shape(policy, 'schema_version approval_types')
+    version(policy)
+    approval_type = label(authority['approval_type'])
+    require(approval_type in ('development', 'independent-qa'), 'APPROVAL_TYPE_UNSUPPORTED')
+    require(type(policy['approval_types']) is dict and approval_type in policy['approval_types'],
+            'APPROVAL_POLICY_INVALID')
+    for key, limits in policy['approval_types'].items():
+        require(key in ('development', 'independent-qa', 'official-ci', 'merge'), 'APPROVAL_POLICY_INVALID')
+        shape(limits, 'max_validity_seconds clock_skew_seconds')
+        maximum, skew = limits['max_validity_seconds'], limits['clock_skew_seconds']
+        require(type(maximum) is int and type(skew) is int and 0 <= skew < maximum,
+                'APPROVAL_POLICY_INVALID')
+    limits = policy['approval_types'][approval_type]
+    scope = approval['approval_scope']
+    shape(scope, 'purpose ref valid_from valid_until approval_reference')
+    require(scope['purpose'] == 'g1-b3-regression' and scope['ref'] == 'refs/heads/develop',
+            'SCOPE_MISMATCH')
+    label(scope['approval_reference'])
+    issued, start, end = map(timestamp, (authority['issued_at'], scope['valid_from'], scope['valid_until']))
+    require(issued <= start < end, 'APPROVAL_WINDOW_INVALID')
+    require((end - issued).total_seconds() <= limits['max_validity_seconds'], 'APPROVAL_MAX_PERIOD_EXCEEDED')
+    return issued, start, end, limits['clock_skew_seconds']
+
+
+def execution_preflight(args):
+    # Verify the caller's Authority pin against exactly the bytes we decode,
+    # before reading a plan, invoking Git, or loading candidate-controlled data.
+    authority_raw = pinned_document(args.authority, args.authority_sha256, 'AUTHORITY')
+    authority = decode_json(authority_raw)
+    require(type(authority.get('schema_version')) is int and authority['schema_version'] == 2,
+            'SCHEMA_UNSUPPORTED')
+    shape(authority, 'schema_version authority_kind state issuer approval_sha256 policy_commit '
+          'plan_sha256 validity_policy_sha256 approval_type issued_at')
+    require(authority['authority_kind'] == 'synthetic' and args.allow_synthetic_authority,
+            'AUTHORITY_KIND_UNAPPROVED')
+    require(authority['state'] == 'active', 'AUTHORITY_INACTIVE')
+    approval_raw = pinned_document(args.approval, authority['approval_sha256'], 'APPROVAL')
+    approval = decode_json(approval_raw)
     shape(approval, IDENTITY + ' required_test_ids approved_new_test_ids approved_skips expected_tools '
           'approved_by approval_scope resource_policy')
     identity(approval)
+    require(label(authority['issuer']) == label(approval['approved_by']), 'AUTHORITY_ISSUER_MISMATCH')
+    policy_raw = pinned_document(args.validity_policy, args.validity_policy_sha256, 'VALIDITY_POLICY')
+    require(hash_bytes(policy_raw) == fingerprint(authority['validity_policy_sha256']), 'AUTHORITY_BINDING_MISMATCH')
+    validity = approval_validity(approval, authority, policy_raw)
+    now = utc_clock()
+    require(now >= validity[0], 'APPROVAL_ISSUED_IN_FUTURE')
+    require(now >= validity[1], 'APPROVAL_NOT_YET_VALID')
+    require(now < validity[2], 'APPROVAL_EXPIRED')
+    require(args.plan_sha256 == fingerprint(authority['plan_sha256']), 'AUTHORITY_BINDING_MISMATCH')
+    plan = read_execution_plan(args.plan, args.plan_sha256)
+    require(plan['approval_sha256'] == authority['approval_sha256']
+            and plan['policy_commit'] == fingerprint(authority['policy_commit'], OID),
+            'AUTHORITY_BINDING_MISMATCH')
     require((approval['trusted_baseline_commit'], approval['candidate_commit'], approval['candidate_tree'])
             == (plan['base'], plan['candidate'], plan['tree']), 'SCOPE_MISMATCH')
+    checkout = absolute_path(plan['checkout']).resolve()
+    for path in (args.authority, args.approval, args.validity_policy, args.plan, args.resources):
+        require(not path.resolve().is_relative_to(checkout), 'AUTHORITY_PATH_UNAPPROVED')
+    return ExecutionAuthority(authority_raw, approval_raw, authority, approval, plan, *validity)
+
+
+def approval_clock_consistent(before, monotonic_before, after, skew):
+    elapsed = time.monotonic() - monotonic_before
+    require(abs((after - before).total_seconds() - elapsed) <= skew, 'APPROVAL_CLOCK_SKEW')
+
+
+def validate_run_lifecycle(binding, before, record, checked):
+    started, finished = timestamp(record['started_at']), timestamp(record['finished_at'])
+    require(before <= started <= finished <= checked, 'APPROVAL_CLOCK_SKEW')
+    require(binding.valid_from <= before, 'APPROVAL_NOT_YET_VALID')
+    require(finished < binding.expires_at, 'APPROVAL_EXPIRED_DURING_EXECUTION')
+
+
+def record_lifecycle(directory, binding, before, record, checked, reason):
+    evidence = {
+        'schema_version': 1, **binding.bindings(),
+        'preflight_at': before.isoformat().replace('+00:00', 'Z'),
+        'started_at': record['started_at'], 'finished_at': record['finished_at'],
+        'postflight_at': checked.isoformat().replace('+00:00', 'Z'),
+        'preflight': 'passed', 'postflight': reason,
+        'candidate_started': record['started_at'] is not None,
+    }
+    raw = canonical(evidence)
+    try:
+        write_evidence_file(directory / 'approval-lifecycle.json', raw)
+    except OSError:
+        raise Rejected('EVIDENCE_WRITE_FAILED') from None
+    return hash_bytes(raw)
+
+
+def execution_approval(approval, observed):
     environment, tools, inspected = observed
     require(environment == approval['environment']
             and tools_by_name(tools) == tools_by_name(approval['expected_tools']), 'FINGERPRINT_MISMATCH')
@@ -1060,27 +1206,33 @@ def execution_approval(plan, approval_path, observed):
     return approval
 
 
+def approved_execution_resources(path, approval):
+    raw = read_file(path, MAX_INPUT)
+    shape(approval['resource_policy'], 'policy_id policy_sha256')
+    check_hash(raw, approval['resource_policy']['policy_sha256'], 'RESOURCE_POLICY_UNAPPROVED')
+    caps = validate_resources(raw)
+    require(caps['policy_id'] == approval['resource_policy']['policy_id'], 'RESOURCE_POLICY_UNAPPROVED')
+    return caps
+
+
 def produce_execution(args, output):
-    plan = read_execution_plan(args.plan, args.plan_sha256)
+    output.update(stage='authority_preflight', candidate_started=False, evidence_status='not_created',
+                  log_status='not_created')
+    binding = execution_preflight(args)
+    plan = binding.plan
     checkout = absolute_path(plan['checkout'])
     output_dir = args.output_dir.resolve()
     require(not output_dir.is_relative_to(checkout), 'INVALID_PATH')
     entries = observe_git(plan)
     before = observe_checkout(plan, entries)
     observed = collect_environment(plan)
-    approval = execution_approval(plan, args.approval, observed)
+    approval = execution_approval(binding.approval, observed)
     manifest = read_file(checkout / MANIFEST, MAX_INPUT)
     skip_raw = read_file(checkout / SKIP_POLICY, MAX_INPUT)
     check_hash(manifest, approval['test_manifest_sha256'])
     check_hash(skip_raw, approval['policy_sha256'])
     approval_fields(approval, manifest_ids(manifest), skip_policy(skip_raw))
-    require(timestamp(approval['approval_scope']['valid_from']) <= datetime.now(timezone.utc)
-            <= timestamp(approval['approval_scope']['valid_until']), 'SCOPE_MISMATCH')
-    read_resources = read_file(args.resources, MAX_INPUT)
-    shape(approval['resource_policy'], 'policy_id policy_sha256')
-    check_hash(read_resources, approval['resource_policy']['policy_sha256'])
-    caps = validate_resources(read_resources)
-    require(caps['policy_id'] == approval['resource_policy']['policy_id'], 'RESOURCE_POLICY_UNAPPROVED')
+    caps = approved_execution_resources(args.resources, approval)
     args.runner = absolute_path(plan['runner'])
     args.runner_sha256 = approval['runner_sha256']
     args.resource_sha256 = approval['resource_policy']['policy_sha256']
@@ -1091,24 +1243,54 @@ def produce_execution(args, output):
            'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull,
            'KRX_CHROMIUM_EXECUTABLE': plan['tools']['chromium']}
     failure = None
+    preflight_at = utc_clock()
+    preflight_tick = time.monotonic()
+
+    def launch_guard():
+        require(execution_preflight(args) == binding, 'AUTHORITY_BINDING_MISMATCH')
+        now = utc_clock()
+        approval_clock_consistent(preflight_at, preflight_tick, now, binding.clock_skew_seconds)
+        binding.require_active(now)
+
     try:
         supervise_to_disk(args, output, runner_args=('_pytest', str(output_dir), plan['site_packages']),
-                          environment=env)
+                          environment=env, launch_guard=launch_guard)
     except Rejected as error:
         failure = error
-    after = observe_checkout(plan, entries)
-    require(after == before and collect_environment(plan) == observed, 'EXECUTION_INPUT_CHANGED')
-    if failure is not None and failure.code != 'EXECUTION_FAILED':
+    if not output['candidate_started']:
         raise failure
     supervision = output_dir / 'supervision.json'
+    if not supervision.is_file():
+        raise Rejected('EVIDENCE_WRITE_FAILED')
     record = decode_json(read_file(supervision, caps['input_bytes']))
+    checked = utc_clock()
+    postflight = 'passed'
+    try:
+        approval_clock_consistent(preflight_at, preflight_tick, checked, binding.clock_skew_seconds)
+        validate_run_lifecycle(binding, preflight_at, record, checked)
+        current = execution_preflight(args)
+        require(current == binding, 'AUTHORITY_BINDING_MISMATCH')
+        require(approved_execution_resources(args.resources, approval) == caps, 'RESOURCE_POLICY_UNAPPROVED')
+        after = observe_checkout(plan, entries)
+        require(after == before and collect_environment(plan) == observed, 'EXECUTION_INPUT_CHANGED')
+    except Rejected as error:
+        postflight = error.code
+    lifecycle_sha = record_lifecycle(output_dir, binding, preflight_at, record, checked, postflight)
+    if postflight != 'passed':
+        if failure is not None:
+            output['execution_reason'] = failure.code
+        output.update(stage='authority_postflight', approval_lifecycle='failed')
+        raise Rejected(postflight)
+    if failure is not None and failure.code != 'EXECUTION_FAILED':
+        raise failure
     files, converted, summary = execution_outputs(output_dir, record, caps)
     expected = ids(approval['required_test_ids']) | ids(approval['approved_new_test_ids'])
     actual = ids(decode_json(converted)['collected_test_ids'])
     require(actual == expected, 'TEST_IDS_MISMATCH')
     write_evidence_file(output_dir / 'results.json', converted)
     write_evidence_file(output_dir / 'execution.json', canonical({
-        'schema_version': 1, 'plan_sha256': args.plan_sha256, 'checkout': plan['checkout'],
+        'schema_version': 2, 'approval_lifecycle_sha256': lifecycle_sha,
+        'plan_sha256': args.plan_sha256, 'checkout': plan['checkout'],
         'checkout_kind': plan['checkout_kind'], 'checkout_commit': plan['checkout_commit'],
         'tree': plan['tree'], 'policy_commit': plan['policy_commit'], 'before': before, 'after': after,
         'environment': observed[0], 'tools': observed[1], 'environment_inputs': observed[2],
@@ -1132,15 +1314,17 @@ def execution_outputs(directory, record, caps):
 
 
 def verify_connected_execution(args):
-    plan = read_execution_plan(args.plan, args.plan_sha256)
+    binding = execution_preflight(args)
+    plan = binding.plan
     directory = args.execution_dir
-    caps = validate_resources(read_file(args.resources, MAX_INPUT))
+    caps = approved_execution_resources(args.resources, binding.approval)
     raw = read_file(directory / 'execution.json', caps['input_bytes'])
     check_hash(raw, args.execution_sha256, 'AUTHORITY_UNVERIFIED')
     execution = decode_json(raw)
+    require(type(execution.get('schema_version')) is int and execution['schema_version'] == 2, 'SCHEMA_UNSUPPORTED')
     shape(execution, 'schema_version plan_sha256 checkout checkout_kind checkout_commit tree policy_commit '
-          'before after environment tools environment_inputs converter_sha256 files summary conversion_status')
-    version(execution)
+          'before after environment tools environment_inputs converter_sha256 files summary conversion_status '
+          'approval_lifecycle_sha256')
     require(execution['plan_sha256'] == args.plan_sha256 and execution['conversion_status'] == 'converted'
             and all(execution[key] == plan[key] for key in ('checkout', 'checkout_kind', 'checkout_commit',
                                                           'tree', 'policy_commit')), 'SCOPE_MISMATCH')
@@ -1150,7 +1334,7 @@ def verify_connected_execution(args):
     current = collect_environment(plan)
     require((execution['environment'], execution['tools'], execution['environment_inputs']) == current,
             'FINGERPRINT_MISMATCH')
-    approval = execution_approval(plan, args.approval, current)
+    approval = execution_approval(binding.approval, current)
     require(execution['converter_sha256'] == next(row['sha256'] for row in current[1] if row['name'] == 'verifier'),
             'FINGERPRINT_MISMATCH')
     record = decode_json(read_file(directory / 'supervision.json', caps['input_bytes']))
@@ -1161,15 +1345,31 @@ def verify_connected_execution(args):
     require(execution['files'] == files | {'results.json': hash_bytes(converted)}
             and canonical(execution['summary']) == canonical(summary), 'INTEGRITY_MISMATCH')
     require(read_file(directory / 'results.json', caps['input_bytes']) == converted, 'INTEGRITY_MISMATCH')
-    authority = decode_json(read_file(args.authority, caps['input_bytes']))
-    require(authority.get('policy_commit') == plan['policy_commit'], 'POLICY_LINEAGE_MISMATCH')
+    lifecycle_raw = read_file(directory / 'approval-lifecycle.json', caps['input_bytes'])
+    check_hash(lifecycle_raw, execution['approval_lifecycle_sha256'], 'INTEGRITY_MISMATCH')
+    lifecycle = decode_json(lifecycle_raw)
+    bindings = binding.bindings()
+    shape(lifecycle, 'schema_version preflight_at started_at finished_at postflight_at preflight postflight '
+          'candidate_started ' + ' '.join(bindings))
+    version(lifecycle)
+    require(all(lifecycle[key] == value for key, value in bindings.items())
+            and lifecycle['preflight'] == lifecycle['postflight'] == 'passed'
+            and lifecycle['candidate_started'] is True
+            and all(lifecycle[key] == record[key] for key in ('started_at', 'finished_at')),
+            'AUTHORITY_BINDING_MISMATCH')
+    now = utc_clock()
+    checked = timestamp(lifecycle['postflight_at'])
+    require(checked <= now, 'APPROVAL_CLOCK_SKEW')
+    validate_run_lifecycle(binding, timestamp(lifecycle['preflight_at']), record, checked)
+    require(execution_preflight(args) == binding, 'AUTHORITY_BINDING_MISMATCH')
+    binding.require_active(utc_clock())
     require(ids(decode_json(converted)['collected_test_ids']) ==
             ids(approval['required_test_ids']) | ids(approval['approved_new_test_ids']), 'TEST_IDS_MISMATCH')
     args.results, args.log, args.supervision = (directory / name for name in
                                                ('results.json', 'raw.log', 'supervision.json'))
     args.runner = absolute_path(plan['runner'])
     return verify_evidence(args, args.authority_sha256, args.observation_sha256, args.repository,
-                           datetime.now(timezone.utc))
+                           now, binding=binding)
 
 
 class EvidenceParser(argparse.ArgumentParser):
@@ -1198,10 +1398,15 @@ def parser():
         command.add_argument('--plan-sha256', required=True)
         command.add_argument('--approval', type=valid_path, required=True)
         command.add_argument('--resources', type=valid_path, required=True)
+        command.add_argument('--authority', type=valid_path, required=True)
+        command.add_argument('--authority-sha256')
+        command.add_argument('--validity-policy', type=valid_path, required=True)
+        command.add_argument('--validity-policy-sha256')
+        command.add_argument('--allow-synthetic-authority', action='store_true')
     execute.add_argument('--output-dir', type=valid_path, required=True)
-    for name in ('repository', 'authority', 'observation', 'receipt', 'execution-dir'):
+    for name in ('repository', 'observation', 'receipt', 'execution-dir'):
         connected.add_argument('--' + name, type=valid_path, required=True)
-    for name in ('authority', 'observation', 'execution'):
+    for name in ('observation', 'execution'):
         connected.add_argument('--' + name + '-sha256', required=True)
     return root
 
