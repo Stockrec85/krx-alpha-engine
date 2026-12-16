@@ -600,3 +600,224 @@ def test_revision_reports_unavailable_log_when_write_fails(execution, monkeypatc
     assert record['execution_reason'] == 'SUPERVISION_COMPLETED'
     assert record['execution_exit_code'] == 0 and record['raw_log_sha256'] is None
     assert record['log_status'] == 'unavailable' and not (evidence / 'raw.log').exists()
+
+
+@pytest.fixture
+def connected_checkout(execution):
+    repo = execution.paths.repository
+    base, candidate = execution.policy_commit, execution.commit()[0]
+    git(repo, 'checkout', '--detach', candidate)
+    return {
+        'schema_version': 1, 'repository': verifier.REPOSITORY,
+        'base': base, 'candidate': candidate, 'tree': git(repo, 'rev-parse', 'HEAD^{tree}'),
+        'checkout_commit': candidate, 'checkout_kind': 'head', 'policy_commit': base,
+        'policy_relation': 'base', 'checkout': str(repo), 'objects': str(repo / '.git/objects'),
+        'tools': {'git': '/usr/bin/git'}, 'checkout_config_sha256': digest(repo / '.git/config'),
+    }
+
+
+def test_pm19_observes_clean_exact_checkout(connected_checkout):
+    entries = verifier.observe_git(connected_checkout)
+    snapshot = verifier.observe_checkout(connected_checkout, entries)
+    assert snapshot == verifier.observe_checkout(connected_checkout, entries)
+
+
+@pytest.mark.parametrize('kind', ['tracked', 'untracked', 'ignored-cache', 'import-file', 'mode'])
+def test_pm19_checkout_rejects_unapproved_worktree_bytes(connected_checkout, kind):
+    plan = connected_checkout
+    entries = verifier.observe_git(plan)
+    root = Path(plan['checkout'])
+    if kind == 'tracked':
+        (root / verifier.MANIFEST).write_text('modified\n')
+    elif kind == 'mode':
+        (root / verifier.MANIFEST).chmod(0o755)
+    else:
+        (root / {'untracked': 'external.txt', 'ignored-cache': '.pytest_cache', 'import-file': 'pytest.py'}[kind]).touch()
+    rejects('CHECKOUT_DIRTY', lambda: verifier.observe_checkout(plan, entries))
+
+
+@pytest.mark.parametrize('different', ['checkout_commit', 'tree', 'checkout', 'kind'])
+def test_pm19_rejects_distinct_commit_even_with_same_tree(connected_checkout, different):
+    plan = connected_checkout
+    if different == 'checkout':
+        entries = verifier.observe_git(plan)
+        plan['checkout'] = str(Path(plan['checkout']).parent)
+        rejects('CHECKOUT_MISMATCH', lambda: verifier.observe_checkout(plan, entries))
+    else:
+        if different == 'checkout_commit':
+            plan['checkout_commit'] = plan['base']
+        if different == 'tree':
+            plan['tree'] = '0' * 40
+        if different == 'kind':
+            plan['checkout_kind'] = 'test-merge'
+        reason = 'GIT_LINEAGE_MISMATCH' if different == 'kind' else 'CHECKOUT_MISMATCH'
+        rejects(reason, lambda: verifier.observe_git(plan))
+
+
+def test_pm19_checks_test_merge_parent_order(connected_checkout):
+    plan = connected_checkout
+    repo = Path(plan['checkout'])
+    merge = git(repo, 'commit-tree', plan['tree'], '-p', plan['base'], '-p', plan['candidate'], '-m', 'Synthetic')
+    plan.update(checkout_commit=merge, checkout_kind='test-merge')
+    git(repo, 'checkout', '--detach', merge)
+    assert verifier.observe_checkout(plan, verifier.observe_git(plan))
+    plan['checkout_commit'] = git(repo, 'commit-tree', plan['tree'], '-p', plan['candidate'],
+                                  '-p', plan['base'], '-m', 'Wrong order')
+    rejects('GIT_LINEAGE_MISMATCH', lambda: verifier.observe_git(plan))
+
+
+@pytest.mark.parametrize(('scenario', 'reason'), [
+    ('unrelated', 'GIT_LINEAGE_MISMATCH'), ('policy', 'POLICY_LINEAGE_MISMATCH'),
+    ('shallow', 'INCOMPLETE_GIT_HISTORY'), ('missing', 'GIT_OBSERVATION_FAILED'),
+    ('tool', 'GIT_OBSERVATION_FAILED'),
+])
+def test_pm19_git_object_and_lineage_failures(connected_checkout, scenario, reason):
+    plan = connected_checkout
+    repo = Path(plan['checkout'])
+    if scenario == 'unrelated':
+        plan['candidate'] = git(repo, 'commit-tree', plan['tree'], '-m', 'Unrelated')
+    elif scenario == 'policy':
+        plan['policy_relation'] = 'ancestor-of-base'
+        plan['policy_commit'] = git(repo, 'commit-tree', plan['tree'], '-m', 'Unrelated policy')
+    elif scenario == 'shallow':
+        (repo / '.git/shallow').write_text(plan['base'] + '\n')
+    elif scenario == 'missing':
+        plan['candidate'] = '0' * 40
+    else:
+        plan['tools']['git'] = '/usr/bin/false'
+    rejects(reason, lambda: verifier.observe_git(plan))
+
+
+def pm19_results(outcome='PASS', status=0):
+    node = r'tests/test_sample.py::test_value[\x12]'
+    result = {'test_id': node, 'outcome': outcome}
+    summary = verifier.summarize([node], [result], status)
+    element = {'PASS': '', 'FAIL': '<failure />', 'ERROR': '<error />', 'SKIP': '<skipped />'}[outcome]
+    junit = (f'<testsuites><testsuite tests="1" errors="{int(outcome == "ERROR")}" '
+             f'failures="{int(outcome == "FAIL")}" skipped="{int(outcome == "SKIP")}">'
+             f'<testcase name="test_value"><properties><property name="krx_nodeid" value="{node}"/>'
+             f'</properties>{element}</testcase></testsuite></testsuites>').encode()
+    events = verifier.canonical(summary | {'collected_test_ids': [node], 'test_results': [result]})
+    log = b'real stdout would precede summary\n' + verifier.SUMMARY_PREFIX + verifier.canonical(summary)
+    return junit, events, log
+
+
+@pytest.mark.parametrize(('outcome', 'status'), [('PASS', 0), ('FAIL', 1), ('ERROR', 1)])
+def test_pm19_matches_junit_exact_literal_nodeids(outcome, status):
+    raw, summary = verifier.convert_pytest(*pm19_results(outcome, status), status)
+    assert verifier.decode_json(raw)['test_results'][0]['test_id'].endswith(r'[\x12]')
+    assert summary['outcomes'][outcome] == 1
+
+
+@pytest.mark.parametrize(('alteration', 'reason'), [
+    ('dtd', 'JUNIT_INVALID'), ('short', 'JUNIT_INVALID'), ('large', 'JUNIT_INVALID'),
+    ('ambiguous', 'JUNIT_ID_AMBIGUOUS'), ('structure', 'JUNIT_INVALID'),
+    ('xml-outcome', 'JUNIT_MISMATCH'), ('summary', 'RESULT_SUMMARY_MISMATCH'),
+    ('log', 'LOG_SUMMARY_MISMATCH'), ('exit', 'RESULT_SUMMARY_MISMATCH'),
+    ('missing-test', 'EXECUTION_MISSING'), ('no-collection', 'COLLECTION_EMPTY'),
+    ('duplicate', 'TEST_IDS_MISMATCH'),
+])
+def test_pm19_conversion_rejects_inconsistent_artifacts(alteration, reason):
+    junit, raw, log = pm19_results()
+    data, status = verifier.decode_json(raw), 0
+    if alteration == 'dtd':
+        junit = b'<!DOCTYPE testsuites SYSTEM "fixture.xml">' + junit
+    elif alteration == 'short':
+        junit = junit[:-4]
+    elif alteration == 'large':
+        junit += b' ' * verifier.MAX_INPUT
+    elif alteration == 'ambiguous':
+        junit = junit.replace(b'krx_nodeid', b'wrong_name')
+    elif alteration == 'structure':
+        junit = b'<arbitrary />'
+    elif alteration == 'xml-outcome':
+        junit = pm19_results('FAIL', 1)[0]
+    elif alteration == 'summary':
+        data['executed'] = 2
+    elif alteration == 'log':
+        log = b'283 passed\n'
+    elif alteration == 'exit':
+        status = 1
+    elif alteration == 'missing-test':
+        data['test_results'] = []
+    elif alteration == 'no-collection':
+        data['collected_test_ids'] = []
+    else:
+        data['collected_test_ids'] *= 2
+    rejects(reason, lambda: verifier.convert_pytest(junit, verifier.canonical(data), log, status))
+
+
+def test_pm19_hash_observes_bytes_with_same_path(tmp_path):
+    import time
+    tool = tmp_path / 'fixture-tool'
+    tool.write_bytes(b'same version, original')
+    original = verifier.fingerprint_file(tool, time.monotonic() + 1)
+    tool.write_bytes(b'same version, changed!')
+    assert verifier.fingerprint_file(tool, time.monotonic() + 1) != original
+    tool.unlink()
+    rejects('TOOL_OBSERVATION_FAILED', lambda: verifier.fingerprint_file(tool, time.monotonic() + 1))
+
+
+def test_pm19_package_record_detects_changed_code(tmp_path):
+    import base64
+    import hashlib
+    import time
+    meta = tmp_path / 'fixture-1.dist-info'
+    meta.mkdir()
+    (meta / 'METADATA').write_text('Name: fixture\nVersion: 1\n')
+    module = tmp_path / 'fixture.py'
+    module.write_bytes(b'# test\n')
+    code = base64.urlsafe_b64encode(hashlib.sha256(module.read_bytes()).digest()).decode().rstrip('=')
+    (meta / 'RECORD').write_text(f'fixture.py,sha256={code},7\nfixture-1.dist-info/RECORD,,\n')
+    assert verifier.package_evidence('fixture', tmp_path, time.monotonic() + 2)[0] == '1'
+    module.write_bytes(b'# edit\n')
+    rejects('PACKAGE_INTEGRITY_MISMATCH', lambda: verifier.package_evidence('fixture', tmp_path, time.monotonic() + 2))
+
+
+def test_pm19_actual_pytest_junit_conversion(tmp_path):
+    site_packages = Path(pytest.__file__).resolve().parent.parent
+
+    (tmp_path / 'pyproject.toml').write_text('[tool.pytest.ini_options]\n')
+    (tmp_path / 'test_data.py').write_text(
+        'import pytest\n@pytest.mark.parametrize("value", [1, 2])\n'
+        'def test_values(value):\n    assert value in (1, 2)\n'
+    )
+    output = tmp_path / 'outputs'
+    output.mkdir()
+    run = subprocess.run(
+        [sys.executable, '-I', '-S', '-B', verifier.__file__, '_pytest', str(output),
+         str(site_packages)], cwd=tmp_path,
+        env={'PATH': '/usr/bin:/bin', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD': '1'},
+        capture_output=True, check=False,
+    )
+    assert run.returncode == 0, run.stdout.decode()
+    converted, summary = verifier.convert_pytest((output / 'junit.xml').read_bytes(),
+                                                 (output / 'pytest-events.json').read_bytes(),
+                                                 run.stdout + run.stderr, run.returncode)
+    assert summary['outcomes']['PASS'] == 2
+    assert verifier.decode_json(converted)['collected_test_ids'] == [
+        'test_data.py::test_values[1]', 'test_data.py::test_values[2]',
+    ]
+
+
+def test_pm19_execution_plan_disallows_missing_tool_paths(tmp_path):
+    plan = dict.fromkeys(verifier.PLAN_FIELDS.split(), str(tmp_path))
+    plan.update(schema_version=1, repository=verifier.REPOSITORY, checkout_kind='head',
+                policy_relation='base', browser_profile='system-chromium',
+                tools={name: str(tmp_path / name) for name in verifier.EXECUTION_TOOLS},
+                approval_sha256='a' * 64, checkout_config_sha256='c' * 64, **dict.fromkeys(('base', 'candidate', 'tree', 'checkout_commit',
+                                                          'policy_commit'), 'b' * 40))
+    assert verifier.validate_execution_plan(plan) is plan
+    del plan['tools']['gitleaks']
+    rejects('SCHEMA_INVALID', lambda: verifier.validate_execution_plan(plan))
+
+
+def test_pm19_policy_bytes_mutation_fails_lineage(connected_checkout):
+    plan = connected_checkout
+    repo = Path(plan['checkout'])
+    (repo / verifier.MANIFEST).write_text('alternate\n')
+    git(repo, 'add', verifier.MANIFEST)
+    git(repo, 'commit', '-qm', 'Different policy contents')
+    plan.update(candidate=git(repo, 'rev-parse', 'HEAD'), checkout_commit=git(repo, 'rev-parse', 'HEAD'),
+                tree=git(repo, 'rev-parse', 'HEAD^{tree}'))
+    rejects('POLICY_LINEAGE_MISMATCH', lambda: verifier.observe_git(plan))
